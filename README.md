@@ -1,0 +1,60 @@
+# Roam Power Outline Tools
+
+**The outline surgery Roam is missing: sort children (A→Z, by date, by TODO status…), split a paragraph into blocks, merge blocks, remove duplicates, flatten, and copy parent-only block refs — all undoable.**
+
+![Roam Power Outline Tools](docs/media/hero.png)
+
+[简体中文说明](README.zh-CN.md)
+
+## Why
+
+- **Sorting that understands Roam.** Natural numbers (Book 2 before Book 10), Chinese by pinyin, TODO/DONE and `**markup**` ignored, by date reference, status, created or edited time — in one atomic `reorderBlocks`.
+- **Splitting that respects markup.** By line, sentence (knows `e.g.`, `3.5`, `example.com`), comma or anything — never inside `[[links]]`, `((refs))`, code or math. The original block keeps its uid.
+- **Merging that never breaks references.** Blocks referenced elsewhere are kept as children instead of deleted.
+- **Everything undoable.** Structural changes restore the original uids, so references keep working.
+
+## Install
+
+1. In Roam, open **Roam Depot** from the left sidebar.
+2. Search for **Roam Power Outline Tools** and click **Install**.
+3. Settings live under **Settings → Roam Power Outline Tools**.
+
+## Using it
+
+1. Right-click a bullet → Extensions → **Outline Tools: Sort children…** (or A → Z directly), **Split block…**, **Remove duplicate children**, **Flatten children**.
+2. Select blocks → multi-select menu → **Merge selected blocks** or **Copy block refs (parents only)**.
+3. Type `/Sort children` in a block.
+
+![demo](docs/media/demo.gif)
+
+## Commands
+
+- Outline Tools: Sort children of focused block…
+- Split focused block…
+- Merge selected blocks
+- Copy block refs of selection (parents only)
+- Undo last operation
+
+## Settings
+
+- Sort by visible text (ignore markers)
+- Split pieces become siblings / children
+- Merge joins with a space / line break
+- Language
+
+## Privacy and data
+
+Writes only when you run an operation; no network access.
+
+## Known limitations
+
+- Chinese collation sorts Han characters (by pinyin) before Latin letters.
+- Undo history keeps the last 20 operations until Roam reloads.
+
+## Quality
+
+Built with Roam's own React and Blueprint (no bundled UI framework), English and 简体中文 interface, light and dark themes. Everything it adds is removed when you disable it. Tested with unit tests and an end-to-end suite in a real Roam graph.
+
+## License
+
+MIT © 2026 Michael Zhang (dragonforce2010)

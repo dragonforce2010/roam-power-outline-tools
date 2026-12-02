@@ -1,0 +1,60 @@
+# Roam Power Outline Tools 大纲工具
+
+**Roam 缺少的大纲手术：排序子块（A→Z、按日期、按任务状态…）、把段落拆成块、合并块、去重、展平、只复制父块引用——全部可撤销。**
+
+![Roam Power Outline Tools](docs/media/hero.png)
+
+[English](README.md)
+
+## 为什么用它
+
+- **懂 Roam 的排序。** 自然数排序（Book 2 在 Book 10 前）、中文按拼音、忽略 TODO/DONE 和 `**标记**`，也可按日期引用、任务状态、创建或编辑时间——一次原子 `reorderBlocks` 完成。
+- **尊重标记的拆分。** 按行、按句（识别 `e.g.`、`3.5`、`example.com`）、按逗号或任意文本——绝不在 `[[链接]]`、`((引用))`、代码或公式内部断开。原块保留 uid。
+- **绝不破坏引用的合并。** 被别处引用的块会保留为子块而不是删除。
+- **一切可撤销。** 结构性改动撤销时恢复原 uid，引用继续有效。
+
+## 安装
+
+1. 在 Roam 左侧栏打开 **Roam Depot**。
+2. 搜索 **Roam Power Outline Tools**，点击 **Install**。
+3. 设置位于 **Settings → Roam Power Outline Tools**。
+
+## 使用
+
+1. 右键圆点 → Extensions → **Outline Tools: Sort children…**（或直接 A → Z）、**Split block…**、**Remove duplicate children**、**Flatten children**。
+2. 多选块 → 多选菜单 → **Merge selected blocks** 或 **Copy block refs (parents only)**。
+3. 在块里输入 `/Sort children`。
+
+![demo](docs/media/demo.gif)
+
+## 命令
+
+- Outline Tools: Sort children of focused block…
+- Split focused block…
+- Merge selected blocks
+- Copy block refs of selection (parents only)
+- Undo last operation
+
+## 设置
+
+- 按可见文本排序（忽略标记）
+- 拆分片段作为兄弟块 / 子块
+- 合并时用空格 / 换行连接
+- 界面语言
+
+## 隐私与数据
+
+只在你执行操作时写入；不联网。
+
+## 已知限制
+
+- 中文排序规则会把汉字（按拼音）排在拉丁字母之前。
+- 撤销保留最近 20 次操作，Roam 刷新后清空。
+
+## 质量
+
+使用 Roam 自带的 React 与 Blueprint（不打包 UI 框架），提供 English 与简体中文界面，适配明暗主题。禁用后它添加的一切都会被移除。经过单元测试与真实 Roam graph 中的端到端测试。
+
+## 许可
+
+MIT © 2026 Michael Zhang (dragonforce2010)

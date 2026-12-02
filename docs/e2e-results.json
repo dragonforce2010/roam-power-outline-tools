@@ -1,0 +1,75 @@
+{
+  "date": "2026-12-02T05:23:57.351Z",
+  "results": [
+    {
+      "name": "installs as developer extension",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "single UI after install (1 root(s))",
+      "ok": true,
+      "detail": "{\"roots\":1,\"styles\":1,\"nodes\":0,\"classes\":[],\"api\":\"object\"}"
+    },
+    {
+      "name": "single UI after reload (Roam loads twice)",
+      "ok": true,
+      "detail": "{\"roots\":1,\"styles\":1,\"nodes\":0,\"classes\":[],\"api\":\"object\"}"
+    },
+    {
+      "name": "A→Z sort in one reorderBlocks call: pinyin group, natural numbers, markup ignored (AC-1, AC-2)",
+      "ok": true,
+      "detail": "[\"阿Q正传\",\"{{[[DONE]]}} **Atomic Habits**\",\"Book 2\",\"Book 10\",\"deep work\",\"Zen and the Art of Motorcycle Maintenance\"]"
+    },
+    {
+      "name": "undo puts the original order back",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "split by sentence keeps the first sentence in the original block (AC-3)",
+      "ok": true,
+      "detail": "[\"Plugin:: [[Outline Tools]]\",\"Type:: #[[Plugin Demo]]\",\"Demo:: sort, split, merge, dedupe, flatten\",\"Reading list\",\"Paste: Ship the beta.\",\"Collect feedback!\",\"Fix top 3 bugs?\",\"发布正式版。\",\"Groceries\",\"Project tree\"]"
+    },
+    {
+      "name": "…and the original uid holds the first sentence",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dedupe removes the case/space duplicate and keeps its child",
+      "ok": true,
+      "detail": "{\"dd\":{\"removed\":1,\"keptReferenced\":0},\"groceries\":[\"milk\",\"eggs\"]}"
+    },
+    {
+      "name": "flatten lifts every descendant depth-first",
+      "ok": true,
+      "detail": "[\"Phase 1\",\"Design\",\"Wireframes\",\"Phase 2\"]"
+    },
+    {
+      "name": "undo nests them again with the same uids",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "merging a referenced block is refused, then kept as a child so the ref survives (AC-7)",
+      "ok": true,
+      "detail": "{\"first\":\"referenced:1\",\"second\":{\"merged\":0,\"keptAsChildren\":1}}"
+    },
+    {
+      "name": "toggle numbered uses Roam's numbered view, not text prefixes (FR-6a)",
+      "ok": true,
+      "detail": ":numbered"
+    },
+    {
+      "name": "disable leaves no styles, nodes, classes or API",
+      "ok": true,
+      "detail": "{\"roots\":0,\"styles\":0,\"nodes\":0,\"classes\":[],\"api\":\"undefined\"}"
+    },
+    {
+      "name": "re-enable mounts exactly once",
+      "ok": true,
+      "detail": "{\"roots\":1,\"styles\":1,\"nodes\":0,\"classes\":[],\"api\":\"object\"}"
+    }
+  ]
+}

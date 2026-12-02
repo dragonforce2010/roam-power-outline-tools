@@ -1,0 +1,54 @@
+import { describe, expect, it } from "vitest";
+import type { BlockInfo } from "../src/core/graph";
+import { sortedUids } from "../src/sort";
+import { split, splitSentences } from "../src/split";
+
+const block = (uid: string, string: string, extra: Partial<BlockInfo> = {}): BlockInfo => ({ uid, string, order: 0, open: true, heading: null, viewType: null, textAlign: null, parentUid: "p", pageUid: "p", pageTitle: "P", childUids: [], createTime: 0, editTime: 0, createUserUid: null, ...extra });
+const texts = (blocks: BlockInfo[], uids: string[]) => uids.map((u) => blocks.find((b) => b.uid === u)!.string);
+
+describe("sorting (FR-1, AC-1, AC-9)", () => {
+  it("A→Z is natural, case-insensitive and pinyin-aware; markup ignored", () => {
+    const blocks = ["item 10", "item 2", "{{[[TODO]]}} **banana**", "Apple", "北京", "阿姨", "[[cherry]]"].map((s, i) => block(`b${i}`, s));
+    // Chinese collation: Han characters first (ordered by pinyin), then Latin; numbers compare naturally.
+    expect(texts(blocks, sortedUids(blocks, "az"))).toEqual(["阿姨", "北京", "Apple", "{{[[TODO]]}} **banana**", "[[cherry]]", "item 2", "item 10"]);
+    expect(texts(blocks, sortedUids(blocks, "za"))[0]).toBe("item 10");
+  });
+
+  it("by number, date and TODO status; missing keys go last in original order", () => {
+    const blocks = [block("a", "no number"), block("b", "cost 1,200.50 USD"), block("c", "cost 3.5"), block("d", "also none")];
+    expect(texts(blocks, sortedUids(blocks, "number"))).toEqual(["cost 3.5", "cost 1,200.50 USD", "no number", "also none"]);
+    const dated = [block("a", "later [[December 3rd, 2026]]"), block("b", "undated"), block("c", "earlier [[November 1st, 2026]]")];
+    expect(texts(dated, sortedUids(dated, "date"))).toEqual(["earlier [[November 1st, 2026]]", "later [[December 3rd, 2026]]", "undated"]);
+    const tasks = [block("a", "{{[[DONE]]}} x"), block("b", "note"), block("c", "{{[[TODO]]}} y"), block("d", "{{[[TODO]]}} z")];
+    expect(texts(tasks, sortedUids(tasks, "status"))).toEqual(["{{[[TODO]]}} y", "{{[[TODO]]}} z", "note", "{{[[DONE]]}} x"]);
+  });
+
+  it("by created/edited time, reverse and deterministic shuffle", () => {
+    const blocks = [block("a", "a", { createTime: 3, editTime: 1 }), block("b", "b", { createTime: 1, editTime: 2 }), block("c", "c", { createTime: 2, editTime: 3 })];
+    expect(sortedUids(blocks, "created")).toEqual(["b", "c", "a"]);
+    expect(sortedUids(blocks, "edited")).toEqual(["a", "b", "c"]);
+    expect(sortedUids(blocks, "reverse")).toEqual(["c", "b", "a"]);
+    expect(sortedUids(blocks, "shuffle", true, () => 0)).toEqual(["b", "c", "a"]);
+  });
+});
+
+describe("splitting (FR-2, AC-3, AC-6)", () => {
+  it("splits English and Chinese sentences", () => {
+    expect(splitSentences("Hello world. How are you? 很好。")).toEqual(["Hello world.", "How are you?", "很好。"]);
+    expect(splitSentences("第一句。第二句！第三句？")).toEqual(["第一句。", "第二句！", "第三句？"]);
+  });
+
+  it("does not split abbreviations, decimals, URLs or inside markup", () => {
+    expect(splitSentences("e.g. this costs 3.5 dollars. Next one")).toEqual(["e.g. this costs 3.5 dollars.", "Next one"]);
+    expect(splitSentences("See [[A. B]] and ((abc.def)) here. Done")).toEqual(["See [[A. B]] and ((abc.def)) here.", "Done"]);
+    expect(splitSentences("Visit example.com today. Then rest.")).toEqual(["Visit example.com today.", "Then rest."]);
+    expect(splitSentences("Use `a. b` and $$x. y$$ ok. End")).toEqual(["Use `a. b` and $$x. y$$ ok.", "End"]);
+  });
+
+  it("splits by lines and delimiters, respecting markup and Chinese punctuation", () => {
+    expect(split("one\n\ntwo\n three ", "lines")).toEqual(["one", "two", "three"]);
+    expect(split("milk, eggs, [[bread, sourdough]]", "comma")).toEqual(["milk", "eggs", "[[bread, sourdough]]"]);
+    expect(split("苹果，香蕉，橙子", "comma")).toEqual(["苹果", "香蕉", "橙子"]);
+    expect(split("a | b | c", "custom", "|")).toEqual(["a", "b", "c"]);
+  });
+});
