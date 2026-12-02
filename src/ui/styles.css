@@ -1,0 +1,5 @@
+/* Outline Tools — scoped to .olt-* */
+.olt-dialog { width: min(420px, calc(100vw - 32px)); }
+.olt-choices { display: grid; gap: 6px; margin-top: 10px; }
+.olt-choices .bp3-button { justify-content: flex-start; }
+.olt-kbd { display: inline-block; min-width: 18px; text-align: center; font: 600 11px/16px ui-monospace, SFMono-Regular, Menlo, monospace; padding: 0 4px; border-radius: 4px; border: 1px solid rgba(127, 127, 127, 0.35); background: rgba(127, 127, 127, 0.12) !important; color: inherit !important; margin-right: 6px; }
