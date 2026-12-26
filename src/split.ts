@@ -1,12 +1,36 @@
 /**
- * Splitting a block's text into pieces without breaking Roam markup: never inside
- * [[links]], ((refs)), `code`, **bold**, $$math$$ or [text](url).
+ * Splitting a block's text into pieces without breaking Roam markup: never inside code
+ * blocks, {{components}}, [[links]], ((refs)), `code`, **bold**, $$math$$ or [text](url).
  */
-const PROTECTED = /\[\[[^\]]*\]\]|\(\([^)]*\)\)|`[^`]*`|\*\*[^*]*\*\*|\$\$[^$]*\$\$|\[[^\]]*\]\([^)]*\)|#\[\[[^\]]*\]\]/g;
+const FENCE = /```[\s\S]*?(?:```|$)/y;
+const INLINE = /\[\[[^\]]*\]\]|\(\([^)]*\)\)|`[^`]*`|\*\*[^*]*\*\*|\$\$[^$]*\$\$|\[[^\]]*\]\([^)]*\)|#\[\[[^\]]*\]\]/y;
 const ABBREVIATIONS = /\b(?:e\.g|i\.e|etc|vs|Dr|Mr|Mrs|Ms|Prof|Fig|No|St|approx|cf|al)\.$/i;
 
-function protectedRanges(text: string): [number, number][] {
-  return [...text.matchAll(PROTECTED)].map((m) => [m.index ?? 0, (m.index ?? 0) + m[0].length]);
+/** End of the `{{…}}` starting at `open`, counting nested braces; -1 when it is never closed. */
+function componentEnd(text: string, open: number): number {
+  let depth = 0;
+  for (let i = open; i < text.length; i++) {
+    if (text[i] === "{") depth++;
+    else if (text[i] === "}" && --depth === 0) return i + 1;
+  }
+  return -1;
+}
+
+/** Code blocks and components, plus inline markup unless `blocksOnly`. */
+function protectedRanges(text: string, blocksOnly = false): [number, number][] {
+  const ranges: [number, number][] = [];
+  const endAt = (pattern: RegExp, i: number) => {
+    pattern.lastIndex = i;
+    return pattern.test(text) ? pattern.lastIndex : -1;
+  };
+  for (let i = 0; i < text.length; ) {
+    let end = endAt(FENCE, i);
+    if (end < 0 && text.startsWith("{{", i)) end = componentEnd(text, i);
+    if (end < 0 && !blocksOnly) end = endAt(INLINE, i);
+    if (end > i) ranges.push([i, end]);
+    i = end > i ? end : i + 1;
+  }
+  return ranges;
 }
 
 const inside = (i: number, ranges: [number, number][]) => ranges.some(([a, b]) => i > a && i < b);
@@ -39,15 +63,15 @@ export function splitSentences(text: string): string[] {
 }
 
 export function splitLines(text: string): string[] {
-  return text
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean);
+  return splitAt(text, "\n", protectedRanges(text, true));
 }
 
 export function splitDelimiter(text: string, delimiter: string): string[] {
   if (!delimiter) return [text.trim()].filter(Boolean);
-  const ranges = protectedRanges(text);
+  return splitAt(text, delimiter, protectedRanges(text));
+}
+
+function splitAt(text: string, delimiter: string, ranges: [number, number][]): string[] {
   const pieces: string[] = [];
   let start = 0;
   let index = text.indexOf(delimiter);

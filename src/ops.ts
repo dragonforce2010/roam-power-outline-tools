@@ -1,19 +1,41 @@
 /**
- * Outline operations with undo. Sorting is one atomic reorderBlocks (undo = reorder back);
- * structural operations snapshot the affected subtrees and restore them with their
- * original uids (so block references keep working after undo).
+ * Outline operations with undo. Sorting is one atomic reorderBlocks (undo = reorder back).
+ * Structural operations are undone by the reverse operation: a block the user already had is
+ * never deleted, and only blocks the operation itself deleted are created again (with their
+ * original uids, so block references keep working). Undo refuses when the blocks changed since.
  */
-import type { Graph, Order, TreeNode } from "./core/graph";
+import { waitForGraph, type BlockInfo, type Graph, type Order, type TreeNode } from "./core/graph";
 import { sortedUids, type SortKind } from "./sort";
 import { split, type SplitMode } from "./split";
 
-interface Root {
-  tree: TreeNode;
+/** Where a block was before it was moved. */
+interface Place {
+  uid: string;
   parentUid: string;
   order: number;
 }
 
-type Entry = { label: string; kind: "reorder"; parentUid: string; uids: string[] } | { label: string; kind: "snapshot"; roots: Root[]; created: string[] };
+type Entry =
+  | { label: string; kind: "reorder"; parentUid: string; uids: string[] }
+  | {
+      label: string;
+      kind: "structure";
+      /** Blocks whose subtrees hold the result, and how they looked right after the operation. */
+      affected: string[];
+      after: string;
+      /** Blocks the operation created. */
+      created: string[];
+      /** Blocks the operation deleted; their children were moved, not deleted. */
+      deleted: BlockInfo[];
+      /** Blocks the operation moved, in the order to move them back. */
+      moved: Place[];
+      /** The text the operation replaced. */
+      text?: { uid: string; string: string };
+    };
+
+type Structure = Extract<Entry, { kind: "structure" }>;
+
+const places = (parentUid: string, uids: string[]): Place[] => uids.map((uid, order) => ({ uid, parentUid, order }));
 
 export interface MergeResult {
   merged: number;
@@ -30,14 +52,26 @@ export class OutlineOps {
     if (this.undoStack.length > 20) this.undoStack.shift();
   }
 
-  private snapshot(uids: string[]): Root[] {
-    return uids
-      .map((uid) => {
-        const block = this.graph.block(uid);
+  /** Remembers how the result looks, once `settled` says the graph shows it (writes can become visible a moment later). */
+  private async pushStructure(label: string, affected: string[], settled: () => boolean, change: Partial<Pick<Structure, "created" | "deleted" | "moved" | "text">>): Promise<void> {
+    await waitForGraph(settled);
+    this.push({ label, kind: "structure", affected, after: this.fingerprint(affected), created: [], deleted: [], moved: [], ...change });
+  }
+
+  private holds(parentUid: string, uids: string[]): boolean {
+    const children = this.graph.block(parentUid)?.childUids ?? [];
+    return uids.every((uid) => children.includes(uid));
+  }
+
+  /** Content and place of the blocks. Folding, and blocks added around them, don't count as changes. */
+  private fingerprint(uids: string[]): string {
+    const content = (n: TreeNode): unknown => [n.uid, n.string, n.heading, n.viewType, n.textAlign, n.children.map(content)];
+    return JSON.stringify(
+      uids.map((uid) => {
         const tree = this.graph.tree(uid);
-        return block?.parentUid && tree ? { tree, parentUid: block.parentUid, order: block.order } : null;
-      })
-      .filter((r): r is Root => r !== null);
+        return tree && [this.graph.block(uid)?.parentUid, content(tree)];
+      }),
+    );
   }
 
   /** Blocks outside `exclude` that reference `uid` or anything in its subtree. */
@@ -84,14 +118,13 @@ export class OutlineOps {
     if (!block?.parentUid) throw new Error("This block no longer exists.");
     const pieces = split(block.string, mode, custom);
     if (pieces.length < 2) return 0;
-    const roots = this.snapshot([uid]);
     const created: string[] = [];
     await this.graph.updateBlock(uid, { string: pieces[0] });
     for (const [i, piece] of pieces.slice(1).entries()) {
       const order: Order = as === "siblings" ? block.order + 1 + i : i;
       created.push(await this.graph.createBlock(as === "siblings" ? block.parentUid : uid, order, { string: piece }));
     }
-    this.push({ label: "split", kind: "snapshot", roots, created: as === "siblings" ? created : [] });
+    await this.pushStructure("split", [uid, ...created], () => this.graph.block(uid)?.string === pieces[0] && created.every((id) => this.graph.block(id)), { created, text: { uid, string: block.string } });
     return pieces.length;
   }
 
@@ -111,15 +144,21 @@ export class OutlineOps {
       error.name = "ReferencedError";
       throw error;
     }
-    const roots = this.snapshot(uids);
     const mergeable = rest.filter((b) => !referenced.includes(b));
-    await this.graph.updateBlock(first.uid, { string: [first.string, ...mergeable.map((b) => b.string)].filter((s) => s.trim()).join(joiner) });
+    const string = [first.string, ...mergeable.map((b) => b.string)].filter((s) => s.trim()).join(joiner);
+    await this.graph.updateBlock(first.uid, { string });
     for (const block of mergeable) {
       for (const child of this.graph.children(block.uid)) await this.graph.moveBlock(child.uid, first.uid, "last");
       await this.graph.deleteBlock(block.uid);
     }
     for (const block of referenced) await this.graph.moveBlock(block.uid, first.uid, "last");
-    this.push({ label: "merge", kind: "snapshot", roots, created: [] });
+    const adopted = [...mergeable.flatMap((b) => b.childUids), ...referenced.map((b) => b.uid)];
+    const settled = () => this.graph.block(first.uid)?.string === string && this.holds(first.uid, adopted) && !mergeable.some((b) => this.graph.block(b.uid));
+    await this.pushStructure("merge", [first.uid], settled, {
+      deleted: mergeable,
+      moved: [...mergeable.flatMap((b) => places(b.uid, b.childUids)), ...referenced.map((b) => ({ uid: b.uid, parentUid: b.parentUid!, order: b.order }))],
+      text: { uid: first.uid, string: first.string },
+    });
     return { merged: mergeable.length, keptAsChildren: referenced.length };
   }
 
@@ -138,12 +177,13 @@ export class OutlineOps {
     }
     const removable = duplicates.filter((d) => this.externalRefs(d.uid) === 0);
     if (!removable.length) return { removed: 0, keptReferenced: duplicates.length };
-    const roots = this.snapshot([...new Set([...removable.map((d) => d.uid), ...removable.map((d) => d.keep)])]);
+    const deleted = removable.map((d) => children.find((c) => c.uid === d.uid)!);
     for (const { uid, keep } of removable) {
       for (const child of this.graph.children(uid)) await this.graph.moveBlock(child.uid, keep, "last");
       await this.graph.deleteBlock(uid);
     }
-    this.push({ label: "dedupe", kind: "snapshot", roots, created: [] });
+    const settled = () => removable.every((d, i) => !this.graph.block(d.uid) && this.holds(d.keep, deleted[i].childUids));
+    await this.pushStructure("dedupe", [...new Set(removable.map((d) => d.keep))], settled, { deleted, moved: deleted.flatMap((b) => places(b.uid, b.childUids)) });
     return { removed: removable.length, keptReferenced: duplicates.length - removable.length };
   }
 
@@ -152,12 +192,13 @@ export class OutlineOps {
     const tree = this.graph.tree(uid);
     if (!tree) throw new Error("This block no longer exists.");
     const order: string[] = [];
-    const walk = (n: TreeNode) => n.children.forEach((c) => (order.push(c.uid), walk(c)));
+    const moved: Place[] = [];
+    const walk = (n: TreeNode) => n.children.forEach((c, i) => (order.push(c.uid), moved.push({ uid: c.uid, parentUid: n.uid, order: i }), walk(c)));
     walk(tree);
     if (order.length === tree.children.length) return 0;
-    const roots = this.snapshot(tree.children.map((c) => c.uid));
     for (const [i, id] of order.entries()) await this.graph.moveBlock(id, uid, i);
-    this.push({ label: "flatten", kind: "snapshot", roots, created: [] });
+    const settled = () => this.graph.block(uid)?.childUids.join() === order.join();
+    await this.pushStructure("flatten", [uid], settled, { moved });
     return order.length;
   }
 
@@ -182,18 +223,67 @@ export class OutlineOps {
       await this.graph.reorderChildren(entry.parentUid, [...original, ...current.filter((uid) => !original.includes(uid))]);
       return entry.label;
     }
-    for (const uid of entry.created) if (this.graph.block(uid)) await this.graph.deleteBlock(uid);
-    for (const root of entry.roots) if (this.graph.block(root.tree.uid)) await this.graph.deleteBlock(root.tree.uid);
-    const sorted = [...entry.roots].sort((a, b) => a.order - b.order);
-    for (const root of sorted) await this.restore(root.tree, root.parentUid, root.order);
+    if (!this.canRevert(entry)) {
+      this.undoStack.length = 0; // older entries may build on the same blocks
+      throw new ChangedError();
+    }
+    await this.revert(entry);
     return entry.label;
   }
 
-  private async restore(node: TreeNode, parentUid: string, order: Order): Promise<void> {
-    if (this.graph.block(node.uid)) await this.graph.deleteBlock(node.uid);
-    await this.graph.createBlock(parentUid, order, { uid: node.uid, string: node.string, open: node.open, ...(node.heading ? { heading: node.heading } : {}), ...(node.viewType ? { viewType: node.viewType } : {}) });
-    for (const [i, child] of node.children.entries()) await this.restore(child, node.uid, i);
+  private canRevert(entry: Structure): boolean {
+    if (this.fingerprint(entry.affected) !== entry.after) return false;
+    const deleted = new Set(entry.deleted.map((b) => b.uid));
+    const parents = [...entry.deleted, ...entry.moved].map((b) => b.parentUid!).filter((uid) => !deleted.has(uid));
+    if (!parents.every((uid) => this.graph.tree(uid, 0))) return false;
+    return entry.created.every((uid) => this.graph.referencingBlocks(uid).length === 0);
   }
+
+  /** Puts blocks and text back before removing anything, so a failed write can't lose content. */
+  private async revert(entry: Structure): Promise<void> {
+    const { deleted, moved, created, text } = entry;
+    const recreate = new Map(deleted.map((b) => [b.uid, b]));
+    // Blocks that go back under a surviving parent, first to last, so each lands on its old position.
+    const back = [...deleted.map((b) => ({ uid: b.uid, parentUid: b.parentUid!, order: b.order })), ...moved.filter((m) => !recreate.has(m.parentUid))];
+    if (deleted.length) back.sort((a, b) => a.order - b.order);
+    const count = new Map(back.map((b) => [b.parentUid, this.graph.tree(b.parentUid, 1)?.children.length ?? 0]));
+    for (const place of back) {
+      const block = recreate.get(place.uid);
+      const siblings = count.get(place.parentUid)!;
+      count.set(place.parentUid, siblings + 1);
+      const order = Math.min(place.order, siblings); // blocks around it may be gone by now
+      if (block) await this.graph.createBlock(place.parentUid, order, { uid: block.uid, string: block.string, open: block.open, ...formatting(block) });
+      else await this.graph.moveBlock(place.uid, place.parentUid, order);
+    }
+    for (const { uid, parentUid, order } of moved) if (recreate.has(parentUid)) await this.graph.moveBlock(uid, parentUid, order);
+    if (text) await this.graph.updateBlock(text.uid, { string: text.string });
+    for (const uid of created) await this.graph.deleteBlock(uid);
+  }
+}
+
+const formatting = (b: BlockInfo) => ({ ...(b.heading ? { heading: b.heading } : {}), ...(b.viewType ? { viewType: b.viewType } : {}), ...(b.textAlign ? { textAlign: b.textAlign } : {}) });
+
+/** Undo was refused: the blocks changed since the operation. */
+export class ChangedError extends Error {
+  override name = "ChangedError";
+  constructor() {
+    super("These blocks changed since the operation, so it can't be undone safely.");
+  }
+}
+
+/** The uids by position on the page, top to bottom; blocks of different pages stay grouped by page. */
+export function pageOrder(uids: string[], graph: Pick<Graph, "block" | "ancestors">): string[] {
+  const pages: (string | null)[] = [];
+  const keyed = uids.map((uid) => {
+    const page = graph.block(uid)?.pageUid ?? null;
+    if (!pages.includes(page)) pages.push(page);
+    return { uid, path: [pages.indexOf(page), ...[...graph.ancestors(uid), uid].map((id) => graph.block(id)?.order ?? 0)] };
+  });
+  const compare = (a: number[], b: number[]) => {
+    const i = a.findIndex((n, k) => n !== b[k]);
+    return i < 0 ? a.length - b.length : i >= b.length ? 1 : a[i] - b[i];
+  };
+  return keyed.sort((a, b) => compare(a.path, b.path)).map((k) => k.uid);
 }
 
 /** Only the top-level blocks of a selection (a block whose ancestor is selected is dropped). */

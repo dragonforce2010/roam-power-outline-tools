@@ -1,6 +1,7 @@
 import { act } from "react-dom/test-utils";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import extension from "../src/index";
+import { ChangedError } from "../src/ops";
 import { fakeRoam, flush, resetDom, roamShell } from "./shared/fake-roam";
 
 beforeEach(() => {
@@ -61,5 +62,60 @@ describe("lifecycle and menus", () => {
       await flush();
     });
     expect(sorted).toEqual(["abc:za"]);
+  });
+
+  // Depot PR #1585: block-menu entries checked read-only, the multi-select merge did not.
+  it("offers Merge only when the selection can be edited", async () => {
+    const roam = fakeRoam();
+    await act(async () => {
+      extension.onload(roam.args);
+      await flush();
+    });
+    const merge = roam.menus.msContextMenu.get("Outline Tools: Merge selected blocks") as unknown as { "display-conditional": (c: unknown) => boolean };
+    const when = (context: Record<string, unknown>) => merge["display-conditional"]({ blocks: [], ...context });
+    expect(when({ "read-only": false, immutable: false })).toBe(true); // the context Roam sends
+    expect(when({ "read-only": true, immutable: false })).toBe(false);
+    expect(when({ "read-only": false, immutable: true })).toBe(false);
+  });
+
+  // Depot PR #1585, seen in Roam: clicking a menu entry clears the selection first, so
+  // getSelected() is empty by then; the selected blocks only arrive in the callback's context.
+  it("Merge uses the blocks Roam passes to the menu entry", async () => {
+    const roam = fakeRoam();
+    await act(async () => {
+      extension.onload(roam.args);
+      await flush();
+    });
+    const api = (window as unknown as { roamOutlineTools: { ops: { merge: (uids: string[]) => Promise<unknown> } } }).roamOutlineTools;
+    const merged: string[][] = [];
+    api.ops.merge = async (uids) => {
+      merged.push(uids);
+      return { merged: 1, keptAsChildren: 0 };
+    };
+    const entry = roam.menus.msContextMenu.get("Outline Tools: Merge selected blocks") as unknown as { callback: (c: unknown) => unknown };
+    expect(roam.selected).toEqual([]);
+    await act(async () => {
+      await entry.callback({ blocks: [{ "block-uid": "a" }, { "block-uid": "b" }], "read-only": false, immutable: false });
+      await flush();
+    });
+    expect(merged).toEqual([["a", "b"]]);
+  });
+
+  // Depot PR #1585: a refused undo has to tell the user why.
+  it("explains when undo is refused", async () => {
+    const roam = fakeRoam();
+    await act(async () => {
+      extension.onload(roam.args);
+      await flush();
+    });
+    const api = (window as unknown as { roamOutlineTools: { ops: { undo: () => Promise<string | null> } } }).roamOutlineTools;
+    api.ops.undo = async () => {
+      throw new ChangedError();
+    };
+    await act(async () => {
+      roam.commands.get("Outline Tools: Undo last operation")!();
+      await flush();
+    });
+    expect(document.body.textContent).toContain("These blocks changed since the operation");
   });
 });

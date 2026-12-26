@@ -1,6 +1,6 @@
 # Roam Power Outline Tools
 
-**The outline surgery Roam is missing: sort children (A→Z, by date, by TODO status…), split a paragraph into blocks, merge blocks, remove duplicates, flatten, and copy parent-only block refs — all undoable.**
+**The outline surgery Roam is missing: sort children (A→Z, by date, by TODO status…), split a paragraph into blocks, merge blocks, remove duplicates, flatten, and copy parent-only block refs — with safe undo.**
 
 ![Roam Power Outline Tools](docs/media/hero.png)
 
@@ -9,9 +9,9 @@
 ## Why
 
 - **Sorting that understands Roam.** Natural numbers (Book 2 before Book 10), Chinese by pinyin, TODO/DONE and `**markup**` ignored, by date reference, status, created or edited time — in one atomic `reorderBlocks`.
-- **Splitting that respects markup.** By line, sentence (knows `e.g.`, `3.5`, `example.com`), comma or anything — never inside `[[links]]`, `((refs))`, code or math. The original block keeps its uid.
+- **Splitting that respects markup.** By line, sentence (knows `e.g.`, `3.5`, `example.com`), comma or anything — never inside `[[links]]`, `((refs))`, `{{components}}`, code (inline or multi-line blocks) or math. The original block keeps its uid.
 - **Merging that never breaks references.** Blocks referenced elsewhere are kept as children instead of deleted.
-- **Everything undoable.** Structural changes restore the original uids, so references keep working.
+- **Safe undo.** Undo reverses the operation instead of rebuilding your blocks, so uids and references keep working. If the blocks changed since, it refuses and leaves them alone.
 
 ## Install
 
@@ -49,7 +49,8 @@ Writes only when you run an operation; no network access.
 ## Known limitations
 
 - Chinese collation sorts Han characters (by pinyin) before Latin letters.
-- Undo history keeps the last 20 operations until Roam reloads.
+- Undo history keeps the last 20 operations until Roam reloads. It is cleared when an undo is refused because the blocks changed.
+- Undoing a merge or a dedupe creates the removed blocks again: same uid, text and formatting, but a new creation time.
 
 ## Quality
 

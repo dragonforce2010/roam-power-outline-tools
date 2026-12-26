@@ -1,6 +1,8 @@
 const path = require("node:path");
+const { DefinePlugin } = require("webpack");
 
-module.exports = {
+// `--env e2e` builds e2e-build/extension.js, which also exposes the operations to the end-to-end tests.
+module.exports = (env = {}) => ({
   entry: "./src/index.ts",
   mode: "production",
   module: {
@@ -20,9 +22,10 @@ module.exports = {
   externalsType: "window",
   output: {
     filename: "extension.js",
-    path: path.resolve(__dirname),
+    path: path.resolve(__dirname, env.e2e ? "e2e-build" : "."),
     library: { type: "module" },
   },
+  plugins: [new DefinePlugin({ __E2E__: JSON.stringify(!!env.e2e) })],
   experiments: { outputModule: true },
   performance: { maxAssetSize: 200 * 1024, maxEntrypointSize: 200 * 1024, hints: "error" },
-};
+});

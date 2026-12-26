@@ -10,7 +10,7 @@ import { startInstance, stopInstance } from "./core/lifecycle";
 import { SettingsStore } from "./core/settings-store";
 import { StyleSlots } from "./core/style-slots";
 import { Toaster, toastCss } from "./core/toast";
-import { OutlineOps, topLevel } from "./ops";
+import { ChangedError, OutlineOps, pageOrder, topLevel } from "./ops";
 import { SCHEMA } from "./settings";
 import { SORT_KINDS, type SortKind } from "./sort";
 import type { SplitMode } from "./split";
@@ -21,7 +21,9 @@ import { settingsCss } from "./ui/settings-panel";
 import { SettingsTab } from "./ui/SettingsTab";
 import css from "./ui/styles.css";
 
-export const VERSION = "1.0.0";
+declare const __E2E__: boolean;
+
+export const VERSION = "1.0.1";
 const INSTANCE = "__roamOutlineTools";
 const API_NAME = "roamOutlineTools";
 
@@ -52,10 +54,16 @@ function onload({ extensionAPI }: OnloadArgs) {
       toaster.show({ message: fill(t().failed, { error: error instanceof Error ? error.message : String(error) }), intent: "danger" });
     }
   };
-  async function undo() {
-    const label = await ops.undo();
-    toaster.show({ message: label ? fill(t().undone, { what: label }) : t().nothingToUndo, timeoutMs: 2500 });
-  }
+  const undo = () =>
+    guard(async () => {
+      try {
+        const label = await ops.undo();
+        toaster.show({ message: label ? fill(t().undone, { what: label }) : t().nothingToUndo, timeoutMs: 2500 });
+      } catch (error) {
+        if (!(error instanceof ChangedError)) throw error;
+        toaster.show({ message: t().changedSince, intent: "warning" });
+      }
+    });
 
   const sort = (uid: string, kind: SortKind) =>
     guard(async () => {
@@ -86,14 +94,17 @@ function onload({ extensionAPI }: OnloadArgs) {
       else toaster.show({ message: s.nothingToSplit, timeoutMs: 2000 });
     });
   };
-  const selection = () => {
+  // Roam clears the selection when a menu entry is clicked and passes the blocks in the context instead (seen in Roam).
+  const selection = (context?: Record<string, unknown>) => {
     const ui = window.roamAlphaAPI?.ui;
-    const uids = [...new Set([...(ui?.multiselect?.getSelected().map((x) => x["block-uid"]) ?? []), ...(ui?.individualMultiselect?.getSelectedUids() ?? [])])];
-    return topLevel(uids, (uid) => graph.ancestors(uid));
+    const passed = Array.isArray(context?.blocks) ? (context.blocks as { "block-uid": string }[]) : [];
+    const uids = [...new Set([...passed.map((x) => x["block-uid"]), ...(ui?.multiselect?.getSelected().map((x) => x["block-uid"]) ?? []), ...(ui?.individualMultiselect?.getSelectedUids() ?? [])])];
+    return pageOrder(topLevel(uids, (uid) => graph.ancestors(uid)), graph);
   };
-  const merge = async () => {
+  const merge = async (context?: Record<string, unknown>) => {
     const s = t();
-    const uids = selection();
+    if (extensionAPI.settings.canSet === false) return toaster.show({ message: s.readOnly, intent: "warning" });
+    const uids = selection(context);
     if (uids.length < 2) return toaster.show({ message: s.selectFirst, intent: "warning" });
     const joiner = store.get("joiner") === "newline" ? "\n" : " ";
     await guard(async () => {
@@ -110,8 +121,8 @@ function onload({ extensionAPI }: OnloadArgs) {
       done(fill(s.merged, { n: result.merged + 1 }) + (result.keptAsChildren ? fill(s.keptChildren, { n: result.keptAsChildren }) : ""));
     });
   };
-  const copyRefs = async () => {
-    const uids = selection();
+  const copyRefs = async (context?: Record<string, unknown>) => {
+    const uids = selection(context);
     if (!uids.length) return toaster.show({ message: t().selectFirst, intent: "warning" });
     if (await copyText(uids.map((uid) => `((${uid}))`).join("\n"))) toaster.show({ message: fill(t().copied, { n: uids.length }), intent: "success" });
   };
@@ -144,7 +155,7 @@ function onload({ extensionAPI }: OnloadArgs) {
     { label: "Outline Tools: Toggle numbered children", run: (c) => numbered(c["block-uid"]), when: (c) => hasKids(c, 1) },
   ]);
   registerMultiSelectMenu(lifecycle, [
-    { label: "Outline Tools: Merge selected blocks", run: merge },
+    { label: "Outline Tools: Merge selected blocks", run: merge, when: (c) => !c["read-only"] && !c["read-only?"] && !c["immutable"] },
     { label: "Outline Tools: Copy block refs (parents only)", run: copyRefs },
   ]);
   const focused = () => {
@@ -174,7 +185,11 @@ function onload({ extensionAPI }: OnloadArgs) {
     settings: [{ id: "olt-panel", name: "Roam Power Outline Tools", action: { type: "reactComponent", component: () => React.createElement(SettingsTab, { store, t }) } }],
   });
 
-  const publicApi = { version: VERSION, ops, sort: (uid: string, kind: SortKind) => ops.sort(uid, kind, store.get("ignoreMarkup")), undo: () => ops.undo() };
+  const publicApi = {
+    version: VERSION,
+    // Only the end-to-end build lets the page run operations (webpack --env e2e).
+    ...(__E2E__ ? { ops, sort: (uid: string, kind: SortKind) => ops.sort(uid, kind, store.get("ignoreMarkup")), undo: () => ops.undo() } : {}),
+  };
   (window as unknown as Record<string, unknown>)[API_NAME] = publicApi;
   lifecycle.track("public api", () => delete (window as unknown as Record<string, unknown>)[API_NAME]);
 }

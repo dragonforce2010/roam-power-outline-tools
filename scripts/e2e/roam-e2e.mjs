@@ -2,11 +2,26 @@
 const SLUG = "outline-tools";
 const PREFIX = "olt";
 const API = "roamOutlineTools";
+// Same source with the operations exposed on `window` (npm run build:e2e); the shipped build has no such API.
+const E2E_SLUG = "outline-tools/e2e-build";
 
 export async function run({ page, c, H, mediaDir }) {
   await H.openGraph(page);
   await H.lifecycleChecks(page, c, { slug: SLUG, prefix: PREFIX, apiName: API, expectedRoots: 1 });
+  c.check("the shipped build exposes no operations on window (PR #1585)", (await page.evaluate((api) => Object.keys(window[api]).join(), API)) === "version");
+  await H.uninstall(page, SLUG);
+  c.check("the e2e build installs", await H.install(page, E2E_SLUG, API));
+  try {
+    await operations({ page, c, H, mediaDir });
+    await safeUndo({ page, c, H, mediaDir });
+  } finally {
+    await H.uninstall(page, E2E_SLUG);
+    await H.install(page, SLUG, API);
+  }
+  await H.teardownChecks(page, c, { slug: SLUG, prefix: PREFIX, apiName: API, expectedRoots: 1 });
+}
 
+async function operations({ page, c, H, mediaDir }) {
   const demo = await H.demoPage(page, {
     title: "Outline Tools Demo",
     plugin: "Outline Tools",
@@ -74,6 +89,113 @@ export async function run({ page, c, H, mediaDir }) {
   const numbered = await page.evaluate((uid) => window.roamAlphaAPI.pull("[:children/view-type]", [":block/uid", uid])[":children/view-type"], u["Reading list"]);
   c.check("toggle numbered uses Roam's numbered view, not text prefixes (FR-6a)", String(numbered).includes("numbered"), numbered);
   if (mediaDir) await page.screenshot({ path: `${mediaDir}/e2e-after.png` });
+}
 
-  await H.teardownChecks(page, c, { slug: SLUG, prefix: PREFIX, apiName: API, expectedRoots: 1 });
+// Depot PR #1585: undo used to delete the blocks, with everything added since, and rebuild them.
+async function safeUndo({ page, c, H, mediaDir }) {
+  const code = "```javascript\nconst a = 1;\nconst b = 2;\n```";
+  const demo = await H.demoPage(page, {
+    title: "Outline Tools Undo Demo",
+    plugin: "Outline Tools",
+    demo: "safe undo, code blocks, merge order",
+    blocks: [
+      "Launch plan. Draft the post. Book the room.",
+      `Steps:\n${code}\nShip it`,
+      "Merge",
+      ["Alpha", "Beta", ["Beta note"], "Gamma"],
+      "Nested",
+      ["Phase 1", ["Design", ["Wireframes"]], "Phase 2"],
+      "Fruit",
+      ["pear", ["ripe"], "Pear", ["green"], "plum"],
+      "See also",
+    ],
+  });
+  const u = demo.uids;
+  await page.evaluate((uid) => window.roamAlphaAPI.ui.mainWindow.openPage({ page: { uid } }), demo.uid);
+  await page.waitForTimeout(1200);
+  // Uid, text, formatting and creation time of everything on the page: equal means nothing was rebuilt.
+  const dump = () =>
+    page.evaluate((uid) => {
+      const walk = (b) => [b[":block/uid"], b[":block/string"], b[":block/heading"] ?? 0, b[":create/time"], (b[":block/children"] ?? []).sort((x, y) => x[":block/order"] - y[":block/order"]).map(walk)];
+      return JSON.stringify(walk(window.roamAlphaAPI.pull("[:block/uid :block/string :block/heading :block/order :create/time {:block/children ...}]", [":block/uid", uid])));
+    }, demo.uid);
+  const withoutTimes = (json) => json.replace(/\b\d{13}\b/g, "t");
+  const op = (name, ...args) => page.evaluate(([api, name, args]) => window[api].ops[name](...args), [API, name, args]);
+  const undo = () =>
+    page.evaluate(async (api) => {
+      try {
+        return (await window[api].undo()) ?? "nothing";
+      } catch (e) {
+        return `refused: ${e.message}`;
+      }
+    }, API);
+  const strings = (uid) => page.evaluate((uid) => (window.roamAlphaAPI.pull("[{:block/children [:block/string :block/order]}]", [":block/uid", uid])?.[":block/children"] ?? []).sort((a, b) => a[":block/order"] - b[":block/order"]).map((b) => b[":block/string"]), uid);
+  const addChild = (parent, string) => page.evaluate(([parent, string]) => window.roamAlphaAPI.data.block.create({ location: { "parent-uid": parent, order: "last" }, block: { string } }), [parent, string]);
+
+  const start = await dump();
+  const plan = u["Launch plan. Draft the post. Book the room."];
+  await op("split", plan, "sentences", "siblings");
+  c.check("undoing a split restores the page without rebuilding anything", (await undo()) === "split" && (await dump()) === start);
+  await op("flatten", u["Nested"]);
+  c.check("undoing a flatten restores the page without rebuilding anything", (await undo()) === "flatten" && (await dump()) === start);
+  await op("dedupe", u["Fruit"]);
+  c.check("undoing a dedupe brings the duplicate and its child back in place", (await undo()) === "dedupe" && withoutTimes(await dump()) === withoutTimes(start));
+
+  const steps = u[`Steps:\n${code}\nShip it`];
+  await op("split", steps, "lines", "siblings");
+  const top = await strings(demo.uid);
+  c.check("splitting by line keeps the code block whole", top.includes("Steps:") && top.includes(code) && top.includes("Ship it"), top);
+  await undo();
+
+  // Split, add notes, undo: the notes used to be deleted.
+  await op("split", plan, "sentences", "siblings");
+  await addChild(plan, "An hour of notes");
+  const edited = await dump();
+  const refused = await undo();
+  c.check("undo refuses when a block got new children, and changes nothing", refused.startsWith("refused: These blocks changed") && (await dump()) === edited, refused);
+
+  // Merge through Roam's own multi-select menu, dragging from the last block up to the first.
+  const spots = await page.evaluate((texts) => texts.map((text) => {
+    const row = [...document.querySelectorAll(".roam-article .rm-block-main")].find((e) => e.querySelector(".rm-block-text")?.textContent.trim() === text);
+    const r = row.getBoundingClientRect();
+    const b = row.querySelector(".rm-bullet").getBoundingClientRect();
+    return { x: r.left + 60, y: r.top + r.height / 2, bx: b.left + b.width / 2, by: b.top + b.height / 2 };
+  }), ["Alpha", "Gamma"]);
+  const [first, last] = spots;
+  await page.mouse.move(last.x, last.y);
+  await page.mouse.down();
+  await page.mouse.move(last.x, (first.y + last.y) / 2, { steps: 8 });
+  await page.mouse.move(first.x, first.y, { steps: 8 });
+  await page.mouse.up();
+  await page.waitForTimeout(400);
+  await page.mouse.click(first.bx, first.by, { button: "right" });
+  await H.waitFor(page, () => [...document.querySelectorAll(".bp3-menu li .bp3-menu-item")].some((e) => /^(Plugins|Extensions)/.test(e.textContent)), undefined, 5000);
+  await page.waitForTimeout(300);
+  const item = (label) => page.evaluate((label) => {
+    const e = [...document.querySelectorAll(".bp3-menu li .bp3-menu-item")].find((x) => x.textContent.startsWith(label));
+    if (!e) return null;
+    const r = e.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  }, label);
+  const plugins = (await item("Plugins")) ?? (await item("Extensions"));
+  await page.mouse.move(plugins.x, plugins.y, { steps: 4 });
+  await page.waitForTimeout(600);
+  const entry = await item("Outline Tools: Merge selected blocks");
+  c.check("Merge is in the multi-select menu", !!entry);
+  await page.mouse.move(entry.x, plugins.y, { steps: 6 });
+  await page.mouse.move(entry.x, entry.y, { steps: 6 });
+  await page.mouse.click(entry.x, entry.y);
+  await H.waitFor(page, () => !!document.querySelector(".olt-toast"), undefined, 5000);
+  c.check("a selection dragged upwards merges in page order", JSON.stringify(await strings(u["Merge"])) === JSON.stringify(["Alpha Beta Gamma"]) && JSON.stringify(await strings(u["Alpha"])) === JSON.stringify(["Beta note"]), await strings(u["Merge"]));
+  await addChild(u["Alpha"], "Added after the merge");
+  await page.evaluate(() => [...document.querySelectorAll(".olt-toast button")].find((b) => /Undo|撤销/.test(b.textContent))?.click());
+  const told = await H.waitFor(page, () => /changed since the operation|之后有改动/.test(document.querySelector(".olt-toast")?.textContent ?? ""), undefined, 5000);
+  c.check("the Undo button explains why it refused, and the merge stays", told && JSON.stringify(await strings(u["Alpha"])) === JSON.stringify(["Beta note", "Added after the merge"]));
+  if (mediaDir) await H.lightAndDark(page, `${mediaDir}/e2e-undo-refused`);
+
+  // The same merge undone while untouched.
+  const [a, b] = [u["pear"], u["plum"]];
+  const before = await dump();
+  await op("merge", [a, b], " ", false);
+  c.check("undoing a merge puts text, order and children back", (await undo()) === "merge" && withoutTimes(await dump()) === withoutTimes(before));
 }

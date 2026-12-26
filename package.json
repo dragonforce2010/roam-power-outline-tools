@@ -1,12 +1,13 @@
 {
   "name": "roam-power-outline-tools",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
-  "description": "Sort, split, merge, dedupe and flatten Roam blocks, all undoable.",
+  "description": "Sort, split, merge, dedupe and flatten Roam blocks, with safe undo.",
   "license": "MIT",
   "main": "extension.js",
   "scripts": {
     "build": "webpack",
+    "build:e2e": "webpack --env e2e && cp README.md e2e-build/",
     "watch": "webpack --watch",
     "test": "vitest run",
     "lint": "eslint .",

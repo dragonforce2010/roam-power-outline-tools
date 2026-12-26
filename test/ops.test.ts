@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { OutlineOps, topLevel } from "../src/ops";
+import { OutlineOps, pageOrder, topLevel } from "../src/ops";
 import { FakeGraph } from "./shared/fake-graph";
 
 let g: FakeGraph;
@@ -119,5 +119,187 @@ describe("dedupe, flatten, numbering, copy refs (FR-4..FR-6a, AC-5)", () => {
     const p = g.page("P", ["b", "a"]);
     for (let i = 0; i < 25; i++) await ops.sort(p, i % 2 ? "za" : "az");
     expect(ops.undoStack.length).toBe(20);
+  });
+});
+
+/** Everything Roam would keep about the blocks under `uid`, to prove they were not deleted and rebuilt. */
+const identity = (uid: string): unknown[] => [g.nodes.get(uid), ...g.children(uid).flatMap((c) => identity(c.uid))];
+
+// Depot PR #1585: undo deleted and rebuilt the blocks, together with everything added since.
+describe("safe undo (PR #1585)", () => {
+  const changed = "changed since the operation";
+
+  it("split: refuses when a block got new children, and keeps them", async () => {
+    const p = g.page("P", ["One. Two. Three."]);
+    const uid = g.children(p)[0].uid;
+    await ops.split(uid, "sentences", "siblings");
+    g.add(uid, "an hour of notes");
+    const before = JSON.stringify(g.tree(p));
+    await expect(ops.undo()).rejects.toThrow(changed);
+    expect(JSON.stringify(g.tree(p))).toBe(before);
+    expect(await ops.undo()).toBeNull(); // the older history is dropped too
+  });
+
+  it("split: refuses when a new piece was edited, moved or referenced", async () => {
+    const p = g.page("P", ["One. Two."]);
+    const other = g.page("Other", ["x"]);
+    const [first, x] = [g.children(p)[0].uid, g.children(other)[0].uid];
+    const piece = () => g.children(p)[1].uid;
+    await ops.split(first, "sentences", "siblings");
+    await g.updateBlock(piece(), { string: "Two, edited." });
+    await expect(ops.undo()).rejects.toThrow(changed);
+
+    await g.updateBlock(first, { string: "Alpha. Beta." });
+    await ops.split(first, "sentences", "siblings");
+    await g.moveBlock(piece(), x, "last");
+    await expect(ops.undo()).rejects.toThrow(changed);
+
+    await g.updateBlock(first, { string: "Gamma. Delta." });
+    await ops.split(first, "sentences", "siblings");
+    g.add(other, `see ((${piece()}))`);
+    await expect(ops.undo()).rejects.toThrow(changed);
+    expect(g.textOf(piece())).toBe("Delta.");
+  });
+
+  it("split into children: undo removes only the new pieces and never deletes the user's block", async () => {
+    const p = g.page("P", ["milk, eggs, bread", ["existing child"]]);
+    const uid = g.children(p)[0].uid;
+    const before = identity(p);
+    await ops.split(uid, "comma", "children");
+    const writes = g.writes.length;
+    await ops.undo();
+    expect(g.textOf(uid)).toBe("milk, eggs, bread");
+    expect(g.childTexts(uid)).toEqual(["existing child"]);
+    expect(g.writes.slice(writes).filter((w) => w.startsWith("create"))).toEqual([]);
+    expect(g.writes.slice(writes)).not.toContain(`delete ${uid}`);
+    identity(p).forEach((node, i) => expect(node).toBe(before[i]));
+  });
+
+  it("folding a block or adding blocks around it is not a change", async () => {
+    const p = g.page("P", ["One. Two."]);
+    const uid = g.children(p)[0].uid;
+    await ops.split(uid, "sentences", "siblings");
+    await g.updateBlock(uid, { open: false });
+    await g.createBlock(p, "first", { string: "new above" });
+    await ops.undo();
+    expect(g.childTexts(p)).toEqual(["new above", "One. Two."]);
+  });
+
+  it("flatten: undo only moves blocks", async () => {
+    const p = g.page("P", ["root", ["a", ["a1", ["a1x", "a1y"], "a2"], "b", ["b1"]]]);
+    const root = g.children(p)[0].uid;
+    const before = JSON.stringify(g.tree(root));
+    await ops.flatten(root);
+    const writes = g.writes.length;
+    await ops.undo();
+    expect(JSON.stringify(g.tree(root))).toBe(before);
+    expect(g.writes.slice(writes).every((w) => w.startsWith("move"))).toBe(true);
+  });
+
+  it("flatten: refuses when a child was added since", async () => {
+    const p = g.page("P", ["root", ["a", ["a1"]]]);
+    const root = g.children(p)[0].uid;
+    await ops.flatten(root);
+    g.add(g.children(root)[1].uid, "new");
+    await expect(ops.undo()).rejects.toThrow(changed);
+    expect(g.childTexts(root)).toEqual(["a", "a1"]);
+  });
+
+  it("merge: undo recreates only what the merge deleted, with its formatting, and moves the rest back", async () => {
+    const p = g.page("P", ["before", "one", ["1a"], "two", ["2a", ["2aa"], "2b"], "kept", ["k1"], "three", "after"]);
+    const [, a, b, kept, d] = g.children(p).map((x) => x.uid);
+    g.page("Elsewhere", [`see ((${kept}))`]);
+    await g.updateBlock(b, { heading: 2, viewType: "numbered", textAlign: "center" });
+    const before = JSON.stringify(g.tree(p));
+    await ops.merge([a, b, kept, d], " ", true);
+    expect(g.childTexts(a)).toEqual(["1a", "2a", "2b", "kept"]);
+    const writes = g.writes.length;
+    await ops.undo();
+    expect(JSON.stringify(g.tree(p))).toBe(before);
+    const undone = g.writes.slice(writes);
+    expect(undone.filter((w) => /^(create|delete)/.test(w))).toEqual([`create ${b}`, `create ${d}`]);
+  });
+
+  it("merge: refuses when the result was edited", async () => {
+    const p = g.page("P", ["one", "two"]);
+    const [a, b] = g.children(p).map((x) => x.uid);
+    await ops.merge([a, b], " ", false);
+    await g.updateBlock(a, { string: "one two and more" });
+    await expect(ops.undo()).rejects.toThrow(changed);
+    expect(g.childTexts(p)).toEqual(["one two and more"]);
+  });
+
+  it("merge: refuses when the place a deleted block came from is gone", async () => {
+    const p = g.page("P", ["target", "holder", ["from here"]]);
+    const [a, holder] = g.children(p).map((x) => x.uid);
+    await ops.merge([a, g.children(holder)[0].uid], " ", false);
+    await g.deleteBlock(holder);
+    await expect(ops.undo()).rejects.toThrow(changed);
+    expect(g.childTexts(p)).toEqual(["target from here"]);
+  });
+
+  it("merge: a write that fails halfway loses no text", async () => {
+    const p = g.page("P", ["one", "two", "three"]);
+    const uids = g.children(p).map((x) => x.uid);
+    await ops.merge(uids, " ", false);
+    vi.spyOn(g, "createBlock").mockRejectedValue(new Error("offline"));
+    await expect(ops.undo()).rejects.toThrow("offline");
+    expect(g.childTexts(p)).toEqual(["one two three"]);
+  });
+
+  it("dedupe: undo moves children back, and refuses when a kept block changed", async () => {
+    const p = g.page("P", ["Apple", ["own"], "apple", ["kid", ["grandkid"]], "Pear", "APPLE"]);
+    const [keep, dup] = g.children(p).map((x) => x.uid);
+    const before = JSON.stringify(g.tree(p));
+    await ops.dedupe(p);
+    const writes = g.writes.length;
+    await ops.undo();
+    expect(JSON.stringify(g.tree(p))).toBe(before);
+    expect(g.writes.slice(writes).some((w) => w.startsWith("delete"))).toBe(false);
+    expect(g.childTexts(dup)).toEqual(["kid"]);
+
+    await ops.dedupe(p);
+    g.add(keep, "new note");
+    await expect(ops.undo()).rejects.toThrow(changed);
+    expect(g.childTexts(keep)).toEqual(["own", "kid", "new note"]);
+  });
+
+  it("waits until the graph shows the result before remembering it", async () => {
+    // Roam's writes can become visible to pull a moment after they resolve.
+    const p = g.page("P", ["One. Two."]);
+    const uid = g.children(p)[0].uid;
+    const real = g.block.bind(g);
+    const stale = real(uid)!;
+    await ops.split(uid, "sentences", "siblings");
+    await ops.undo();
+    let reads = 0;
+    vi.spyOn(g, "block").mockImplementation((id) => (id === uid && ++reads > 1 && reads < 4 ? stale : real(id)));
+    await ops.split(uid, "sentences", "siblings");
+    expect(reads).toBeGreaterThan(3);
+    await ops.undo();
+    expect(g.childTexts(p)).toEqual(["One. Two."]);
+  });
+
+  it("undoes several operations in turn", async () => {
+    const p = g.page("P", ["b. a.", ["x"], "b."]);
+    const before = JSON.stringify(g.tree(p));
+    await ops.split(g.children(p)[0].uid, "sentences", "siblings");
+    await ops.sort(p, "az");
+    await ops.dedupe(p);
+    expect(g.childTexts(p)).toEqual(["a.", "b."]);
+    for (const label of ["dedupe", "sort", "split"]) expect(await ops.undo()).toBe(label);
+    expect(JSON.stringify(g.tree(p))).toBe(before);
+  });
+});
+
+// Depot PR #1585: Roam does not promise that a selection comes back in page order.
+describe("selection order (PR #1585)", () => {
+  it("sorts by position on the page, whatever the depth", () => {
+    const p = g.page("P", ["a", ["a1", "a2"], "b", ["b1"], "c"]);
+    const [a, b, c] = g.children(p).map((x) => x.uid);
+    const [a1, a2] = g.children(a).map((x) => x.uid);
+    const b1 = g.children(b)[0].uid;
+    expect(pageOrder([c, b1, a2, a1], g)).toEqual([a1, a2, b1, c]);
+    expect(pageOrder([b, a], g)).toEqual([a, b]);
   });
 });

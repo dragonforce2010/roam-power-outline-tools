@@ -3,7 +3,7 @@ import globals from "globals";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["extension.js", "node_modules/", "coverage/"] },
+  { ignores: ["extension.js", "e2e-build/", "node_modules/", "coverage/"] },
   js.configs.recommended,
   {
     files: ["**/*.ts", "**/*.tsx"],

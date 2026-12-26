@@ -1,5 +1,5 @@
 {
-  "date": "2026-12-02T05:23:57.351Z",
+  "date": "2026-12-26T05:34:28.803Z",
   "results": [
     {
       "name": "installs as developer extension",
@@ -15,6 +15,16 @@
       "name": "single UI after reload (Roam loads twice)",
       "ok": true,
       "detail": "{\"roots\":1,\"styles\":1,\"nodes\":0,\"classes\":[],\"api\":\"object\"}"
+    },
+    {
+      "name": "the shipped build exposes no operations on window (PR #1585)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the e2e build installs",
+      "ok": true,
+      "detail": ""
     },
     {
       "name": "A→Z sort in one reorderBlocks call: pinyin group, natural numbers, markup ignored (AC-1, AC-2)",
@@ -60,6 +70,51 @@
       "name": "toggle numbered uses Roam's numbered view, not text prefixes (FR-6a)",
       "ok": true,
       "detail": ":numbered"
+    },
+    {
+      "name": "undoing a split restores the page without rebuilding anything",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "undoing a flatten restores the page without rebuilding anything",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "undoing a dedupe brings the duplicate and its child back in place",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "splitting by line keeps the code block whole",
+      "ok": true,
+      "detail": "[\"Plugin:: [[Outline Tools]]\",\"Type:: #[[Plugin Demo]]\",\"Demo:: safe undo, code blocks, merge order\",\"Launch plan. Draft the post. Book the room.\",\"Steps:\",\"```javascript\\nconst a = 1;\\nconst b = 2;\\n```\",\"Ship it\",\"Merge\",\"Nested\",\"Fruit\",\"See also\"]"
+    },
+    {
+      "name": "undo refuses when a block got new children, and changes nothing",
+      "ok": true,
+      "detail": "refused: These blocks changed since the operation, so it can't be undone safely."
+    },
+    {
+      "name": "Merge is in the multi-select menu",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "a selection dragged upwards merges in page order",
+      "ok": true,
+      "detail": "[\"Alpha Beta Gamma\"]"
+    },
+    {
+      "name": "the Undo button explains why it refused, and the merge stays",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "undoing a merge puts text, order and children back",
+      "ok": true,
+      "detail": ""
     },
     {
       "name": "disable leaves no styles, nodes, classes or API",

@@ -52,3 +52,26 @@ describe("splitting (FR-2, AC-3, AC-6)", () => {
     expect(split("a | b | c", "custom", "|")).toEqual(["a", "b", "c"]);
   });
 });
+
+// Depot PR #1585: "By line" and "By sentence" cut multi-line code blocks into pieces.
+describe("splitting around code blocks and components (PR #1585)", () => {
+  const code = "```python\ndef f(x):\n    if x: return 1. \n\n    return a, b; c\n```";
+  const query = "{{[[query]]: {and: [[a]]\n {or: [[b]] [[c, d]]}}}}";
+
+  it.each(["lines", "sentences", "comma", "semicolon"] as const)("never cuts fenced code or a {{component}} (%s)", (mode) => {
+    expect(split(code, mode)).toEqual([code]);
+    expect(split(query, mode)).toEqual([query]);
+  });
+
+  it("splits the text around them", () => {
+    expect(split(`Intro line\n${code}\nAfter. Done.`, "lines")).toEqual(["Intro line", code, "After. Done."]);
+    expect(split(`Intro line\n${code}\nAfter. Done.`, "sentences")).toEqual(["Intro line", code, "After.", "Done."]);
+    expect(split(`one\n${query}\ntwo`, "lines")).toEqual(["one", query, "two"]);
+    expect(split("{{[[TODO]]}} buy milk, eggs", "comma")).toEqual(["{{[[TODO]]}} buy milk", "eggs"]);
+  });
+
+  it("treats an unclosed code block as code to its end, and stray braces as text", () => {
+    expect(split("text\n```js\na\nb", "lines")).toEqual(["text", "```js\na\nb"]);
+    expect(split("a {{ b\nc", "lines")).toEqual(["a {{ b", "c"]);
+  });
+});
