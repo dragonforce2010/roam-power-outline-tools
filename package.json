@@ -1,6 +1,6 @@
 {
   "name": "roam-power-outline-tools",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "private": true,
   "description": "Sort, split, merge, dedupe and flatten Roam blocks, with safe undo.",
   "license": "MIT",

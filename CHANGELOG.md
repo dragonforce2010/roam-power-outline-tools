@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.3 — 2026-12-30
+
+- Fixed: merge and dedupe could delete a child that was added to a block while they ran. They now stop and put everything back.
+- Remove duplicates also compares nested page names, the indentation of code and `$$math$$` exactly.
+- Only one operation runs at a time, so pressing a hotkey twice is safe.
+- Fixed: sorting by number read `1,200,300` as 1200.3 and `Chapter-10` as -10.
+- Splitting by comma or semicolon keeps web addresses and numbers such as `1,200` whole.
+- “Toggle numbered children” can be undone. Undoing a sort keeps blocks added since in place, and refuses when you reordered the blocks by hand.
+
 ## 1.0.2 — 2026-12-30
 
 - Fixed: merge and dedupe could delete a block that another selected block, or the block's own child, still references. Such blocks are now kept, like blocks referenced elsewhere.

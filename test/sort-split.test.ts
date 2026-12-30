@@ -78,3 +78,23 @@ describe("splitting around code blocks and components (PR #1585)", () => {
     expect(split("a {{ b\nc", "lines")).toEqual(["a {{ b", "c"]);
   });
 });
+
+// Depot PR #1585, follow-ups after approval.
+describe("numbers and addresses (PR #1585)", () => {
+  it("sorts numbers with several separators, and hyphens that are no minus", () => {
+    const order = (...all: string[]) => {
+      const blocks = all.map((s, i) => block(`b${i}`, s));
+      return texts(blocks, sortedUids(blocks, "number"));
+    };
+    expect(order("1,200,300 views", "5,000", "3,5 kg", "-2 degrees", "12345,678")).toEqual(["-2 degrees", "3,5 kg", "5,000", "12345,678", "1,200,300 views"]);
+    expect(order("Chapter-10", "Chapter-2", "第-3章", "Chapter 1")).toEqual(["Chapter 1", "Chapter-2", "第-3章", "Chapter-10"]);
+  });
+
+  it("splitting by comma keeps bare addresses and numbers whole", () => {
+    expect(split("map https://maps.example.com/@48.85,2.35,12z, then 1,200 steps, 1,200,300.5 views", "comma")).toEqual(["map https://maps.example.com/@48.85,2.35,12z", "then 1,200 steps", "1,200,300.5 views"]);
+    expect(split("https://a.io/x,https://b.io/y, https://c.io", "comma")).toEqual(["https://a.io/x", "https://b.io/y", "https://c.io"]);
+    expect(split("1,2,3", "comma")).toEqual(["1", "2", "3"]);
+    expect(split("eggs,1,200,3", "comma")).toEqual(["eggs", "1", "200", "3"]);
+    expect(split("https://a.io/?a=1;b=2; end", "semicolon")).toEqual(["https://a.io/?a=1;b=2", "end"]);
+  });
+});

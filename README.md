@@ -50,7 +50,7 @@ Writes only when you run an operation; no network access.
 
 - Chinese collation sorts Han characters (by pinyin) before Latin letters.
 - Undo history keeps the last 20 operations until Roam reloads. It is cleared when an undo is refused because the blocks changed.
-- Undoing a merge or a dedupe creates the removed blocks again: same uid, text and formatting, but a new creation time.
+- Undoing a merge or a dedupe creates the removed blocks again: same uid, text and formatting, but a new creation time. Properties that other extensions stored on them (`:block/props`) are not restored.
 
 ## Quality
 

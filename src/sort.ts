@@ -11,8 +11,10 @@ export type SortKind = (typeof SORT_KINDS)[number];
 
 const collator = new Intl.Collator(["zh-Hans-u-co-pinyin", "en"], { numeric: true, sensitivity: "base" });
 
+/** The first number: 1,200,300 has thousands separators, 3,5 a decimal comma, and the hyphen in Chapter-10 is no minus. */
 const firstNumber = (text: string): number | null => {
-  const match = /-?\d+(?:[.,]\d+)?/.exec(visibleText(text).replace(/(\d),(\d{3})\b/g, "$1$2"));
+  const plain = visibleText(text).replace(/(?<![\d.,])[1-9]\d{0,2}(?:,\d{3})+(?![\d,])/g, (n) => n.replace(/,/g, ""));
+  const match = /(?:(?<![\p{L}\p{N}_)\]])-)?\d+(?:[.,]\d+)?/u.exec(plain);
   return match ? Number(match[0].replace(",", ".")) : null;
 };
 

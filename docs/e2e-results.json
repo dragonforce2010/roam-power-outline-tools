@@ -1,5 +1,5 @@
 {
-  "date": "2026-12-30T18:19:44.255Z",
+  "date": "2026-12-30T19:41:45.464Z",
   "results": [
     {
       "name": "installs as developer extension",
@@ -129,7 +129,7 @@
     {
       "name": "…and keeps those blocks as children, so no reference breaks",
       "ok": true,
-      "detail": "{\"merged\":[\"see ((O2V-VrJ38)) Delta\"],\"kept\":[\"Beta\",\"Gamma\"]}"
+      "detail": "{\"merged\":[\"see ((8WUGTXQcQ)) Delta\"],\"kept\":[\"Beta\",\"Gamma\"]}"
     },
     {
       "name": "dedupe keeps addresses that differ only by case, and still ignores the case of words (PR #1585)",
@@ -140,6 +140,31 @@
       "name": "split by comma keeps a nested page name whole (PR #1585)",
       "ok": true,
       "detail": "[\"[[Outline Demo [[Q1]] draft, v2]]\",\"eggs\"]"
+    },
+    {
+      "name": "dedupe keeps a block that got a child in the meantime (PR #1585)",
+      "ok": true,
+      "detail": "{\"late\":{\"calls\":4,\"error\":\"A block got new children in the meantime. Please try again.\"},\"kept\":[\"note\",\"Note\"],\"own\":[\"m1\",\"m2\",\"written meanwhile\"]}"
+    },
+    {
+      "name": "dedupe keeps code that differs in indentation and math that differs in case (PR #1585)",
+      "ok": true,
+      "detail": "{\"result\":{\"removed\":0,\"keptReferenced\":0}}"
+    },
+    {
+      "name": "split by comma keeps addresses and 1,200 whole (PR #1585)",
+      "ok": true,
+      "detail": "[\"1,200 steps\",\"done\"]"
+    },
+    {
+      "name": "undo refuses to overwrite an order changed by hand (PR #1585)",
+      "ok": true,
+      "detail": "{\"error\":\"These blocks changed since the operation, so it can't be undone safely.\"}"
+    },
+    {
+      "name": "Toggle numbered can be undone from its message (PR #1585)",
+      "ok": true,
+      "detail": "{\"on\":\"numbered\",\"after\":\"bullet\"}"
     },
     {
       "name": "disable leaves no styles, nodes, classes or API",

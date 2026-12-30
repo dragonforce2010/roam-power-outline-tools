@@ -137,4 +137,34 @@ describe("lifecycle and menus", () => {
     });
     expect(document.body.textContent).toContain("These blocks changed since the operation");
   });
+
+  // Depot PR #1585, follow-up: a double-pressed hotkey ran two operations at once.
+  it("runs one operation at a time", async () => {
+    const roam = fakeRoam({ "olt-language": "en" });
+    await act(async () => {
+      extension.onload(roam.args);
+      await flush();
+    });
+    const api = (window as unknown as { roamOutlineTools: { ops: { merge: (uids: string[]) => Promise<unknown> } } }).roamOutlineTools;
+    let started = 0;
+    let finish = () => undefined as void;
+    api.ops.merge = () => (started++, new Promise((resolve) => (finish = () => resolve({ merged: 1, keptAsChildren: 0 }))));
+    roam.selected.push("a", "b");
+    const press = () =>
+      act(async () => {
+        roam.commands.get("Outline Tools: Merge selected blocks")!();
+        await flush();
+      });
+    await press();
+    await press();
+    expect(started).toBe(1);
+    expect(document.querySelector(".olt-toast")?.textContent).toContain("Still working");
+    await act(async () => {
+      finish();
+      await flush();
+    });
+    await press();
+    expect(started).toBe(2);
+    finish();
+  });
 });

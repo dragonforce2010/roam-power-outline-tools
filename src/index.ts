@@ -23,7 +23,7 @@ import css from "./ui/styles.css";
 
 declare const __E2E__: boolean;
 
-export const VERSION = "1.0.2";
+export const VERSION = "1.0.3";
 const INSTANCE = "__roamOutlineTools";
 const API_NAME = "roamOutlineTools";
 
@@ -42,7 +42,11 @@ function onload({ extensionAPI }: OnloadArgs) {
   mountReact(lifecycle, "chooser", document.body.appendChild(document.createElement("div")), React.createElement(Chooser, { controller: chooser, cancel: () => t().cancel }), "data-olt-root");
 
   const done = (message: string, undoable = true) => toaster.show({ message, intent: "success", actions: undoable ? [{ label: t().undo, run: undo }] : [] });
+  let busy = false;
+  /** One operation at a time: a hotkey pressed twice must not run on blocks that are still changing. */
   const guard = async (work: () => Promise<void>) => {
+    if (busy) return void toaster.show({ message: t().busy, timeoutMs: 2000 });
+    busy = true;
     try {
       const active = document.activeElement;
       if (active instanceof HTMLTextAreaElement && active.classList.contains("rm-block-input")) {
@@ -54,6 +58,8 @@ function onload({ extensionAPI }: OnloadArgs) {
       const partial = error instanceof PartialError;
       const message = fill(t().failed, { error: error instanceof Error ? error.message : String(error) });
       toaster.show({ message: partial ? `${message}. ${t().failedPartly}` : message, intent: "danger", timeoutMs: partial ? 12_000 : undefined, actions: partial ? [{ label: t().undo, run: undo }] : [] });
+    } finally {
+      busy = false;
     }
   };
   const undo = () =>
@@ -142,7 +148,7 @@ function onload({ extensionAPI }: OnloadArgs) {
   const numbered = (uid: string) =>
     guard(async () => {
       const on = await ops.toggleNumbered(uid);
-      toaster.show({ message: on ? t().numberedOn : t().numberedOff, timeoutMs: 2000 });
+      done(on ? t().numberedOn : t().numberedOff);
     });
 
   const kids = (uid: string) => window.roamAlphaAPI?.pull("[{:block/children [:block/uid]}]", [":block/uid", uid])?.[":block/children"];

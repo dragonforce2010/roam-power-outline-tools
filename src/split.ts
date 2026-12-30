@@ -4,6 +4,12 @@
  */
 const FENCE = /```[\s\S]*?(?:```|$)/y;
 const INLINE = /\(\([^)]*\)\)|`[^`]*`|\*\*[^*]*\*\*|\$\$[^$]*\$\$|\[[^\]]*\]\([^)]*\)/y;
+/** Inline markup whose exact text matters; the words in **bold** and [text](url) are ordinary words. */
+const EXACT = /\(\([^)]*\)\)|`[^`]*`|\$\$[^$]*\$\$/y;
+/** A bare address up to its closing punctuation; a comma or semicolon right before the next address ends it. */
+const URL = /https?:\/\/(?:(?![,;]https?:\/\/)[^\s，；。])*(?<![.,;:!?)\]'"])/g;
+/** A number with thousands separators such as 1,200 or 1,200,300, not a list such as 1,200,3. */
+const GROUPED_NUMBER = /(?<![\d.]|\d,)[1-9]\d{0,2}(?:,\d{3})+(?!,?\d)/g;
 const ABBREVIATIONS = /\b(?:e\.g|i\.e|etc|vs|Dr|Mr|Mrs|Ms|Prof|Fig|No|St|approx|cf|al)\.$/i;
 
 /** End of the `[[…]]` starting at `open`, counting nested links; -1 when it is never closed. */
@@ -29,8 +35,8 @@ function componentEnd(text: string, open: number): number {
   return -1;
 }
 
-/** Code blocks and components, plus inline markup unless `blocksOnly`. */
-function protectedRanges(text: string, blocksOnly = false): [number, number][] {
+/** Code blocks and components, plus [[links]] and the given inline markup unless `inline` is null. */
+function protectedRanges(text: string, inline: RegExp | null = INLINE): [number, number][] {
   const ranges: [number, number][] = [];
   const endAt = (pattern: RegExp, i: number) => {
     pattern.lastIndex = i;
@@ -39,12 +45,17 @@ function protectedRanges(text: string, blocksOnly = false): [number, number][] {
   for (let i = 0; i < text.length; ) {
     let end = endAt(FENCE, i);
     if (end < 0 && text.startsWith("{{", i)) end = componentEnd(text, i);
-    if (end < 0 && !blocksOnly) end = text.startsWith("[[", i) ? linkEnd(text, i) : endAt(INLINE, i);
+    if (end < 0 && inline) end = text.startsWith("[[", i) ? linkEnd(text, i) : endAt(inline, i);
     if (end > i) ranges.push([i, end]);
     i = end > i ? end : i + 1;
   }
   return ranges;
 }
+
+/** Code, components, math, [[links]] and ((refs)): text where case and spacing matter. */
+export const exactRanges = (text: string) => protectedRanges(text, EXACT);
+
+const matches = (text: string, pattern: RegExp) => [...text.matchAll(pattern)].map((m): [number, number] => [m.index, m.index + m[0].length]);
 
 const inside = (i: number, ranges: [number, number][]) => ranges.some(([a, b]) => i > a && i < b);
 
@@ -76,12 +87,12 @@ export function splitSentences(text: string): string[] {
 }
 
 export function splitLines(text: string): string[] {
-  return splitAt(text, "\n", protectedRanges(text, true));
+  return splitAt(text, "\n", protectedRanges(text, null));
 }
 
 export function splitDelimiter(text: string, delimiter: string): string[] {
   if (!delimiter) return [text.trim()].filter(Boolean);
-  return splitAt(text, delimiter, protectedRanges(text));
+  return splitAt(text, delimiter, [...protectedRanges(text), ...matches(text, URL), ...matches(text, GROUPED_NUMBER)]);
 }
 
 function splitAt(text: string, delimiter: string, ranges: [number, number][]): string[] {

@@ -7,7 +7,7 @@
  */
 import { waitForGraph, type BlockInfo, type Graph, type Order, type TreeNode } from "./core/graph";
 import { sortedUids, type SortKind } from "./sort";
-import { split, type SplitMode } from "./split";
+import { exactRanges, split, type SplitMode } from "./split";
 
 /** Where a block was before it was moved. */
 interface Place {
@@ -17,7 +17,8 @@ interface Place {
 }
 
 type Entry =
-  | { label: string; kind: "reorder"; parentUid: string; uids: string[] }
+  | { label: string; kind: "reorder"; parentUid: string; uids: string[]; after: string[] }
+  | { label: string; kind: "view"; uid: string; before: string; after: string }
   | {
       label: string;
       kind: "structure";
@@ -40,12 +41,28 @@ type Done = Pick<Structure, "created" | "deleted" | "moved" | "text">;
 
 /**
  * Text for finding duplicates: spacing and the case of words don't matter. Web addresses, code,
- * [[pages]], #tags and ((refs)) are compared exactly, because there the case makes a difference.
+ * math, {{components}}, [[pages]], #tags and ((refs)) are compared exactly, because there case and
+ * spacing make a difference.
  */
 function sameText(text: string): string {
-  const parts = text.trim().replace(/\s+/g, " ").split(/(https?:\/\/\S+|`[^`]*`|\[\[.*?\]\]+|#[^\s#[\]]+|\(\([^)]*\)\))/);
-  return parts.map((part, i) => (i % 2 ? part : part.toLowerCase())).join("");
+  const source = text.trim();
+  const words = (prose: string) =>
+    prose
+      .replace(/\s+/g, " ")
+      .split(/(https?:\/\/\S+|#[^\s#[\]]+)/)
+      .map((part, i) => (i % 2 ? part : part.toLowerCase()))
+      .join("");
+  let key = "";
+  let at = 0;
+  for (const [start, end] of exactRanges(source)) {
+    key += words(source.slice(at, start)) + source.slice(start, end);
+    at = end;
+  }
+  return key + words(source.slice(at));
 }
+
+/** Roam stores no view type for a list that never left the default, and "bullet" after switching back. */
+const viewOf = (block: { viewType: string | null }) => block.viewType ?? "bullet";
 
 export interface MergeResult {
   merged: number;
@@ -99,7 +116,7 @@ export class OutlineOps {
 
   /** Content and place of the blocks. Folding, and blocks added around them, don't count as changes. */
   private fingerprint(uids: string[]): string {
-    const content = (n: TreeNode): unknown => [n.uid, n.string, n.heading, n.viewType, n.textAlign, n.children.map(content)];
+    const content = (n: TreeNode): unknown => [n.uid, n.string, n.heading, viewOf(n), n.textAlign, n.children.map(content)];
     return JSON.stringify(
       uids.map((uid) => {
         const tree = this.graph.tree(uid);
@@ -127,7 +144,7 @@ export class OutlineOps {
       if (after.every((uid, i) => uid === before[i])) return false;
       try {
         await this.graph.reorderChildren(parentUid, after);
-        this.push({ label: "sort", kind: "reorder", parentUid, uids: before });
+        this.push({ label: "sort", kind: "reorder", parentUid, uids: before, after });
         return true;
       } catch (error) {
         if (attempt === 1) throw error;
@@ -190,12 +207,20 @@ export class OutlineOps {
     return { merged: mergeable.length, keptAsChildren: referenced.length };
   }
 
-  /** Moves a block's children to the end of `into` and deletes the block. */
+  /**
+   * Moves a block's children to the end of `into` and deletes the block. A child that was added
+   * in the meantime would be deleted with it, so then the operation stops and is taken back.
+   */
   private async dissolve(block: BlockInfo, into: string, done: Done): Promise<void> {
+    const moved: string[] = [];
     for (const [order, child] of this.graph.children(block.uid).entries()) {
       await this.graph.moveBlock(child.uid, into, "last");
       done.moved.push({ uid: child.uid, parentUid: block.uid, order });
+      moved.push(child.uid);
     }
+    const left = () => this.graph.block(block.uid)?.childUids ?? [];
+    await waitForGraph(() => !left().some((uid) => moved.includes(uid))); // the moves can show a moment later
+    if (left().length) throw new Error("A block got new children in the meantime. Please try again.");
     await this.graph.deleteBlock(block.uid);
     done.deleted.push(block);
   }
@@ -245,7 +270,9 @@ export class OutlineOps {
     const block = this.graph.block(uid);
     if (!block) return false;
     const numbered = block.viewType !== "numbered";
-    await this.graph.updateBlock(uid, { viewType: numbered ? "numbered" : "bullet" });
+    const after = numbered ? "numbered" : "bullet";
+    await this.graph.updateBlock(uid, { viewType: after });
+    this.push({ label: "numbered list", kind: "view", uid, before: viewOf(block), after });
     return numbered;
   }
 
@@ -258,14 +285,20 @@ export class OutlineOps {
     if (!entry) return null;
     if (entry.kind === "reorder") {
       const current = this.graph.children(entry.parentUid).map((c) => c.uid);
+      const sorted = current.filter((uid) => entry.after.includes(uid));
+      if (sorted.join() !== entry.after.filter((uid) => current.includes(uid)).join()) this.refuse(); // reordered by hand since
       const original = entry.uids.filter((uid) => current.includes(uid));
-      await this.graph.reorderChildren(entry.parentUid, [...original, ...current.filter((uid) => !original.includes(uid))]);
+      // Blocks added since stay where they are.
+      await this.graph.reorderChildren(entry.parentUid, current.map((uid) => (entry.after.includes(uid) ? original.shift()! : uid)));
       return entry.label;
     }
-    if (!this.canRevert(entry)) {
-      this.undoStack.length = 0; // older entries may build on the same blocks
-      throw new ChangedError();
+    if (entry.kind === "view") {
+      const block = this.graph.block(entry.uid);
+      if (!block || viewOf(block) !== entry.after) this.refuse();
+      await this.graph.updateBlock(entry.uid, { viewType: entry.before });
+      return entry.label;
     }
+    if (!this.canRevert(entry)) this.refuse();
     try {
       await this.revert(entry);
     } catch (error) {
@@ -273,6 +306,11 @@ export class OutlineOps {
       throw error;
     }
     return entry.label;
+  }
+
+  private refuse(): never {
+    this.undoStack.length = 0; // older entries may build on the same blocks
+    throw new ChangedError();
   }
 
   private canRevert(entry: Structure): boolean {

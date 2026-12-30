@@ -439,3 +439,59 @@ describe("a write that fails (PR #1585)", () => {
     expect(JSON.stringify(g.tree(x.p))).toBe(before);
   });
 });
+
+// Depot PR #1585, follow-ups after approval.
+describe("follow-ups (PR #1585)", () => {
+  it.each(["merge", "dedupe"] as const)("%s stops when a block gets a child right before it is deleted, and loses nothing", async (name) => {
+    const p = g.page("P", ["note", ["n1"], "Note", ["m1", "m2"]]);
+    const [a, b] = g.children(p).map((x) => x.uid);
+    const move = g.moveBlock.bind(g);
+    let moves = 0;
+    vi.spyOn(g, "moveBlock").mockImplementation(async (...args) => {
+      await move(...args);
+      if (++moves === 2) g.add(b, "written meanwhile"); // another window or device
+    });
+    await expect(name === "merge" ? ops.merge([a, b], " ", false) : ops.dedupe(p)).rejects.toThrow("new children");
+    expect(g.childTexts(p)).toEqual(["note", "Note"]);
+    expect(g.childTexts(a)).toEqual(["n1"]);
+    expect(g.childTexts(b)).toEqual(["m1", "m2", "written meanwhile"]);
+    expect(ops.canUndo).toBe(false);
+  });
+
+  it("dedupe compares nested links, code indentation and math exactly", async () => {
+    const keep = ["[[Plan [[Q1]] Draft]]", "[[Plan [[Q1]] draft]]", "```\nif x:\n  y\n```", "```\nif x:\n    y\n```", "$$X$$", "$$x$$", "`a  b`", "`a b`"];
+    const p = g.page("P", [...keep, "**Bold** words", "**bold**  words", "[Site](https://a.io/X)", "[site](https://a.io/X)", "[site](https://a.io/x)"]);
+    expect((await ops.dedupe(p)).removed).toBe(2);
+    expect(g.childTexts(p)).toEqual([...keep, "**Bold** words", "[Site](https://a.io/X)", "[site](https://a.io/x)"]);
+  });
+
+  it("undoing a sort keeps blocks added since in place, and refuses after reordering by hand", async () => {
+    const p = g.page("P", ["c", "a", "b"]);
+    await ops.sort(p, "az");
+    await g.createBlock(p, 1, { string: "new" });
+    expect(g.childTexts(p)).toEqual(["a", "new", "b", "c"]);
+    await ops.undo();
+    expect(g.childTexts(p)).toEqual(["c", "new", "a", "b"]);
+
+    await ops.sort(p, "az");
+    const [first] = g.children(p);
+    await g.moveBlock(first.uid, p, "last");
+    const byHand = g.childTexts(p);
+    await expect(ops.undo()).rejects.toThrow("changed since the operation");
+    expect(g.childTexts(p)).toEqual(byHand);
+  });
+
+  it("undoes the numbered view, and refuses when the view changed since", async () => {
+    const p = g.page("P", ["One. Two.", ["x"]]);
+    const uid = g.children(p)[0].uid;
+    await ops.split(uid, "sentences", "siblings");
+    await ops.toggleNumbered(uid);
+    expect(await ops.undo()).toBe("numbered list");
+    expect(g.block(uid)?.viewType).toBe("bullet");
+    expect(await ops.undo()).toBe("split"); // "bullet" is the default view, not a change
+    await ops.toggleNumbered(uid);
+    await g.updateBlock(uid, { viewType: "document" });
+    await expect(ops.undo()).rejects.toThrow("changed since the operation");
+    expect(g.block(uid)?.viewType).toBe("document");
+  });
+});

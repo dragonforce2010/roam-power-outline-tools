@@ -15,6 +15,7 @@ export async function run({ page, c, H, mediaDir }) {
     await operations({ page, c, H, mediaDir });
     await safeUndo({ page, c, H, mediaDir });
     await thirdReview({ page, c, H });
+    await followUps({ page, c, H, mediaDir });
   } finally {
     await H.uninstall(page, E2E_SLUG);
     await H.install(page, SLUG, API);
@@ -277,4 +278,96 @@ async function thirdReview({ page, c, H }) {
   await page.waitForTimeout(800);
   const pieces = await strings(u["milk, [[Outline Demo [[Q1]] draft, v2]], eggs"]);
   c.check("split by comma keeps a nested page name whole (PR #1585)", JSON.stringify(pieces) === JSON.stringify(["[[Outline Demo [[Q1]] draft, v2]]", "eggs"]), pieces);
+}
+
+// Depot PR #1585, follow-ups after approval.
+async function followUps({ page, c, H, mediaDir }) {
+  const split = "map https://maps.example.com/@48.85,2.35,12z, 1,200 steps, done";
+  const code = ["```javascript\nif (x) {\n  y();\n}\n```", "```javascript\nif (x) {\n    y();\n}\n```"];
+  const demo = await H.demoPage(page, {
+    title: "Outline Tools Follow-ups Demo",
+    plugin: "Outline Tools",
+    demo: "late children, exact duplicates, undo of sort and numbering",
+    blocks: ["Late", ["note", "Note", ["m1", "m2"]], "Exact", [...code, "$$X$$", "$$x$$"], "Sort me", ["c", "a", "b"], "Steps", ["first", "second"], split],
+  });
+  const u = demo.uids;
+  await page.evaluate((uid) => window.roamAlphaAPI.ui.mainWindow.openPage({ page: { uid } }), demo.uid);
+  await page.waitForTimeout(1200);
+  const strings = (uid) => page.evaluate((uid) => (window.roamAlphaAPI.pull("[{:block/children [:block/string :block/order]}]", [":block/uid", uid])?.[":block/children"] ?? []).sort((a, b) => a[":block/order"] - b[":block/order"]).map((b) => b[":block/string"]), uid);
+  const op = (name, ...args) => page.evaluate(async ([api, name, args]) => {
+    try {
+      return { result: await window[api].ops[name](...args) };
+    } catch (e) {
+      return { error: e.message };
+    }
+  }, [API, name, args]);
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+  // Another device adds a child to the duplicate after its children were moved.
+  const late = await page.evaluate(async ([api, parent, dup]) => {
+    const block = window.roamAlphaAPI.data.block;
+    const move = block.move;
+    let calls = 0;
+    try {
+      block.move = async (...args) => {
+        await move(...args);
+        if (++calls === 2) await block.create({ location: { "parent-uid": dup, order: "last" }, block: { string: "written meanwhile" } });
+      };
+      await window[api].ops.dedupe(parent);
+      return { calls };
+    } catch (e) {
+      return { calls, error: e.message };
+    } finally {
+      block.move = move;
+    }
+  }, [API, u["Late"], u["Note"]]);
+  await page.waitForTimeout(800);
+  const [kept, own] = [await strings(u["Late"]), await strings(u["Note"])];
+  c.check("dedupe keeps a block that got a child in the meantime (PR #1585)", /new children/.test(late.error ?? "") && same(kept, ["note", "Note"]) && same(own, ["m1", "m2", "written meanwhile"]), { late, kept, own });
+
+  const exact = await op("dedupe", u["Exact"]);
+  c.check("dedupe keeps code that differs in indentation and math that differs in case (PR #1585)", exact.result?.removed === 0 && (await strings(u["Exact"])).length === 4, exact);
+
+  await op("split", u[split], "comma", "children");
+  await page.waitForTimeout(600);
+  c.check("split by comma keeps addresses and 1,200 whole (PR #1585)", same(await strings(u[split]), ["1,200 steps", "done"]), await strings(u[split]));
+
+  await op("sort", u["Sort me"], "az");
+  await page.waitForTimeout(500);
+  await page.evaluate(([uid, parent]) => window.roamAlphaAPI.data.block.move({ location: { "parent-uid": parent, order: "last" }, block: { uid } }), [u["a"], u["Sort me"]]);
+  await page.waitForTimeout(500);
+  const undone = await op("undo");
+  c.check("undo refuses to overwrite an order changed by hand (PR #1585)", /changed since/.test(undone.error ?? "") && same(await strings(u["Sort me"]), ["b", "c", "a"]), undone);
+
+  // Toggle numbered from the block menu, then Undo from its message.
+  const view = () => page.evaluate((uid) => String(window.roamAlphaAPI.pull("[:children/view-type]", [":block/uid", uid])?.[":children/view-type"] ?? "bullet").replace(":", ""), u["Steps"]);
+  const bullet = await page.evaluate(() => {
+    const row = [...document.querySelectorAll(".roam-article .rm-block-main")].find((e) => e.querySelector(".rm-block-text")?.textContent.trim() === "Steps");
+    row.scrollIntoView({ block: "center" });
+    const b = row.querySelector(".rm-bullet").getBoundingClientRect();
+    return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+  });
+  await page.mouse.click(bullet.x, bullet.y, { button: "right" });
+  const item = (label) => page.evaluate((label) => {
+    const e = [...document.querySelectorAll(".bp3-menu li .bp3-menu-item")].find((x) => x.textContent.startsWith(label));
+    if (!e) return null;
+    const r = e.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  }, label);
+  await H.waitFor(page, () => [...document.querySelectorAll(".bp3-menu li .bp3-menu-item")].some((e) => /^(Plugins|Extensions)/.test(e.textContent)), undefined, 5000);
+  await page.waitForTimeout(300);
+  const plugins = (await item("Plugins")) ?? (await item("Extensions"));
+  await page.mouse.move(plugins.x, plugins.y, { steps: 4 });
+  await page.waitForTimeout(600);
+  const entry = await item("Outline Tools: Toggle numbered children");
+  await page.mouse.move(entry.x, plugins.y, { steps: 6 });
+  await page.mouse.move(entry.x, entry.y, { steps: 6 });
+  await page.mouse.click(entry.x, entry.y);
+  await H.waitFor(page, () => /numbered list|编号列表/.test(document.querySelector(".olt-toast")?.textContent ?? ""), undefined, 5000);
+  await page.waitForTimeout(400);
+  const on = await view();
+  if (mediaDir) await H.lightAndDark(page, `${mediaDir}/e2e-numbered`);
+  await page.evaluate(() => [...document.querySelectorAll(".olt-toast button")].find((b) => /Undo|撤销/.test(b.textContent))?.click());
+  await page.waitForTimeout(1000);
+  c.check("Toggle numbered can be undone from its message (PR #1585)", on === "numbered" && (await view()) === "bullet", { on, after: await view() });
 }
