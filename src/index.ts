@@ -10,7 +10,7 @@ import { startInstance, stopInstance } from "./core/lifecycle";
 import { SettingsStore } from "./core/settings-store";
 import { StyleSlots } from "./core/style-slots";
 import { Toaster, toastCss } from "./core/toast";
-import { ChangedError, OutlineOps, pageOrder, topLevel } from "./ops";
+import { ChangedError, OutlineOps, pageOrder, PartialError, topLevel } from "./ops";
 import { SCHEMA } from "./settings";
 import { SORT_KINDS, type SortKind } from "./sort";
 import type { SplitMode } from "./split";
@@ -23,7 +23,7 @@ import css from "./ui/styles.css";
 
 declare const __E2E__: boolean;
 
-export const VERSION = "1.0.1";
+export const VERSION = "1.0.2";
 const INSTANCE = "__roamOutlineTools";
 const API_NAME = "roamOutlineTools";
 
@@ -51,7 +51,9 @@ function onload({ extensionAPI }: OnloadArgs) {
       }
       await work();
     } catch (error) {
-      toaster.show({ message: fill(t().failed, { error: error instanceof Error ? error.message : String(error) }), intent: "danger" });
+      const partial = error instanceof PartialError;
+      const message = fill(t().failed, { error: error instanceof Error ? error.message : String(error) });
+      toaster.show({ message: partial ? `${message}. ${t().failedPartly}` : message, intent: "danger", timeoutMs: partial ? 12_000 : undefined, actions: partial ? [{ label: t().undo, run: undo }] : [] });
     }
   };
   const undo = () =>
@@ -103,7 +105,6 @@ function onload({ extensionAPI }: OnloadArgs) {
   };
   const merge = async (context?: Record<string, unknown>) => {
     const s = t();
-    if (extensionAPI.settings.canSet === false) return toaster.show({ message: s.readOnly, intent: "warning" });
     const uids = selection(context);
     if (uids.length < 2) return toaster.show({ message: s.selectFirst, intent: "warning" });
     const joiner = store.get("joiner") === "newline" ? "\n" : " ";

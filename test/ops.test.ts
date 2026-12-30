@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { OutlineOps, pageOrder, topLevel } from "../src/ops";
+import { OutlineOps, pageOrder, PartialError, topLevel } from "../src/ops";
 import { FakeGraph } from "./shared/fake-graph";
 
 let g: FakeGraph;
@@ -301,5 +301,141 @@ describe("selection order (PR #1585)", () => {
     const b1 = g.children(b)[0].uid;
     expect(pageOrder([c, b1, a2, a1], g)).toEqual([a1, a2, b1, c]);
     expect(pageOrder([b, a], g)).toEqual([a, b]);
+  });
+});
+
+// Depot PR #1585, third review.
+describe("references that survive the operation (PR #1585)", () => {
+  /** Block references on the graph that point to nothing. */
+  const dangling = () => g.allBlocks().flatMap((b) => [...b.string.matchAll(/\(\(([\w-]+)\)\)/g)].map((m) => m[1])).filter((uid) => !g.block(uid));
+
+  it("merge keeps a block that another selected block references", async () => {
+    const p = g.page("P", ["x", "two", "three"]);
+    const [a, b, c] = g.children(p).map((x) => x.uid);
+    g.set(a, { string: `see ((${b}))` });
+    await expect(ops.merge([a, b, c], " ", false)).rejects.toThrow("referenced:1");
+    expect(await ops.merge([a, b, c], " ", true)).toEqual({ merged: 1, keptAsChildren: 1 });
+    expect(g.textOf(a)).toBe(`see ((${b})) three`);
+    expect(dangling()).toEqual([]);
+  });
+
+  it("merge keeps a block that its own child or its own text references", async () => {
+    const p = g.page("P", ["one", "two", ["child"], "three"]);
+    const [a, b, c] = g.children(p).map((x) => x.uid);
+    g.set(g.children(b)[0].uid, { string: `about ((${b}))` });
+    g.set(c, { string: `three ((${c}))` });
+    await expect(ops.merge([a, b, c], " ", false)).rejects.toThrow("referenced:2");
+    await ops.merge([a, b, c], " ", true);
+    expect(dangling()).toEqual([]);
+  });
+
+  it("merge ignores references to the children of a merged block: they are moved, not deleted", async () => {
+    const p = g.page("P", ["one", "two", ["child"]]);
+    const [a, b] = g.children(p).map((x) => x.uid);
+    const child = g.children(b)[0].uid;
+    g.page("Elsewhere", [`((${child}))`]);
+    expect(await ops.merge([a, b], " ", false)).toEqual({ merged: 1, keptAsChildren: 0 });
+    expect(g.childTexts(a)).toEqual(["child"]);
+    expect(dangling()).toEqual([]);
+  });
+
+  it("dedupe keeps a duplicate that its own child references", async () => {
+    const p = g.page("P", ["Apple", "Apple", ["kid"]]);
+    const dup = g.children(p)[1].uid;
+    g.set(g.children(dup)[0].uid, { string: `see ((${dup}))` });
+    expect(await ops.dedupe(p)).toEqual({ removed: 0, keptReferenced: 1 });
+    expect(dangling()).toEqual([]);
+  });
+});
+
+describe("dedupe compares addresses, code and links exactly (PR #1585)", () => {
+  it("ignores case in words only", async () => {
+    const keep = ["https://youtu.be/AbC123xyz", "https://youtu.be/aBc123xyz", "run `Foo`", "run `foo`", "[[Mercury]] notes", "[[mercury]] notes", "((abcDEF123))", "((ABCdef123))", "about #Go", "about #go"];
+    const p = g.page("P", [...keep, "Watch https://youtu.be/AbC123xyz", "watch  https://youtu.be/AbC123xyz"]);
+    expect((await ops.dedupe(p)).removed).toBe(1);
+    expect(g.childTexts(p)).toEqual([...keep, "Watch https://youtu.be/AbC123xyz"]);
+  });
+});
+
+describe("a write that fails (PR #1585)", () => {
+  type Write = "createBlock" | "updateBlock" | "moveBlock" | "deleteBlock";
+  const WRITES: Write[] = ["createBlock", "updateBlock", "moveBlock", "deleteBlock"];
+  /** Fails the nth write of any kind, once. Returns how to stop, and whether it failed. */
+  const failAt = (n: number) => {
+    let calls = 0;
+    const originals = WRITES.map((name) => [name, g[name]] as const);
+    for (const [name, write] of originals)
+      (g as unknown as Record<string, unknown>)[name] = async (...args: unknown[]) => {
+        if (++calls === n) throw new Error("offline");
+        return (write as (...a: unknown[]) => Promise<unknown>).apply(g, args);
+      };
+    return () => (originals.forEach(([name, write]) => ((g as unknown as Record<string, unknown>)[name] = write)), calls >= n);
+  };
+  const setup = () => {
+    g = new FakeGraph();
+    ops = new OutlineOps(g);
+    const p = g.page("P", ["one. two. three", ["k1", ["k2"]], "b", ["b1", "b2"], "B", ["B1"], "c"]);
+    const uids = g.children(p).map((x) => x.uid);
+    g.page("Elsewhere", [`((${uids[3]}))`]);
+    return { p, uids };
+  };
+  const operations: [string, (x: ReturnType<typeof setup>) => Promise<unknown>][] = [
+    ["split into siblings", ({ uids }) => ops.split(uids[0], "sentences", "siblings")],
+    ["split into children", ({ uids }) => ops.split(uids[0], "sentences", "children")],
+    ["merge", ({ uids }) => ops.merge(uids, " ", true)],
+    ["dedupe", ({ p }) => ops.dedupe(p)],
+    ["flatten", ({ p }) => ops.flatten(p)],
+  ];
+
+  it.each(operations)("%s puts everything back, whichever write fails", async (_, operate) => {
+    for (let n = 1; ; n++) {
+      const x = setup();
+      const before = JSON.stringify(g.tree(x.p));
+      const stop = failAt(n);
+      const error = await operate(x).then(() => null, (e: unknown) => e as Error);
+      if (!stop()) {
+        expect(error).toBeNull();
+        expect(n).toBeGreaterThan(2);
+        return;
+      }
+      expect(error?.message, `write ${n}`).toBe("offline");
+      expect(error).not.toBeInstanceOf(PartialError);
+      expect(JSON.stringify(g.tree(x.p)), `write ${n}`).toBe(before);
+      expect(ops.canUndo).toBe(false);
+    }
+  });
+
+  it("split never shortens the block before the other pieces exist", async () => {
+    const uid = g.children(g.page("P", ["one. two. three"]))[0].uid;
+    const writes = g.writes.length;
+    await ops.split(uid, "sentences", "siblings");
+    expect(g.writes.slice(writes).map((w) => w.split(" ")[0])).toEqual(["create", "create", "update"]);
+  });
+
+  it("when putting back fails too, Undo can finish it later", async () => {
+    const x = setup();
+    const before = JSON.stringify(g.tree(x.p));
+    const [move, remove] = [g.moveBlock.bind(g), g.deleteBlock.bind(g)];
+    g.deleteBlock = async () => Promise.reject(new Error("offline"));
+    let moves = 0;
+    g.moveBlock = async (...args) => (++moves > 1 ? Promise.reject(new Error("offline")) : move(...args));
+    await expect(ops.merge(x.uids, " ", true)).rejects.toBeInstanceOf(PartialError);
+    expect(JSON.stringify(g.tree(x.p))).not.toBe(before);
+    await expect(ops.undo()).rejects.toThrow("offline"); // still offline: the entry stays
+    [g.moveBlock, g.deleteBlock] = [move, remove];
+    expect(await ops.undo()).toBe("merge");
+    expect(JSON.stringify(g.tree(x.p))).toBe(before);
+  });
+
+  it("an undo that fails halfway can be tried again", async () => {
+    const x = setup();
+    const before = JSON.stringify(g.tree(x.p));
+    await ops.merge(x.uids, " ", true);
+    const create = g.createBlock.bind(g);
+    let creates = 0;
+    g.createBlock = async (...args) => (++creates === 2 ? Promise.reject(new Error("offline")) : create(...args));
+    await expect(ops.undo()).rejects.toThrow("offline");
+    expect(await ops.undo()).toBe("merge");
+    expect(JSON.stringify(g.tree(x.p))).toBe(before);
   });
 });

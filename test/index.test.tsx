@@ -78,6 +78,25 @@ describe("lifecycle and menus", () => {
     expect(when({ "read-only": false, immutable: true })).toBe(false);
   });
 
+  // Depot PR #1585: canSet only says who may change the settings, so it blocked Merge for people who can edit.
+  it("Merge runs when only the settings are locked by an admin", async () => {
+    const roam = fakeRoam();
+    roam.api.settings.canSet = false;
+    await act(async () => {
+      extension.onload(roam.args);
+      await flush();
+    });
+    const api = (window as unknown as { roamOutlineTools: { ops: { merge: (uids: string[]) => Promise<unknown> } } }).roamOutlineTools;
+    let merged = 0;
+    api.ops.merge = async () => (merged++, { merged: 1, keptAsChildren: 0 });
+    roam.selected.push("a", "b");
+    await act(async () => {
+      roam.commands.get("Outline Tools: Merge selected blocks")!();
+      await flush();
+    });
+    expect(merged).toBe(1);
+  });
+
   // Depot PR #1585, seen in Roam: clicking a menu entry clears the selection first, so
   // getSelected() is empty by then; the selected blocks only arrive in the callback's context.
   it("Merge uses the blocks Roam passes to the menu entry", async () => {

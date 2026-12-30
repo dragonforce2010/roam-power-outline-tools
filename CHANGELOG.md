@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.2 — 2026-12-30
+
+- Fixed: merge and dedupe could delete a block that another selected block, or the block's own child, still references. Such blocks are now kept, like blocks referenced elsewhere.
+- Fixed: split shortened the block before the other pieces existed, so a failed write could lose text. The pieces are created first now.
+- When a write fails partway through split, merge, dedupe or flatten, what was done is taken back. If that fails too, Undo can finish it.
+- Fixed: Merge could be refused in a graph where an admin installed the extension, although you can edit.
+- Remove duplicates compares web addresses, code, `[[pages]]`, `#tags` and `((refs))` exactly; only the case of words is ignored.
+- Fixed: splitting by comma cut nested page names such as `[[Plan [[Q1]] draft, v2]]`.
+- Sorting long lists reads the graph once instead of once per block.
+
 ## 1.0.1 — 2026-12-25
 
 - Fixed: undo could delete work done after the operation. It now refuses when the blocks changed since, and otherwise reverses the operation step by step: blocks you already had are never deleted, only blocks the operation removed are created again.

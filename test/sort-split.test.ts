@@ -48,6 +48,9 @@ describe("splitting (FR-2, AC-3, AC-6)", () => {
   it("splits by lines and delimiters, respecting markup and Chinese punctuation", () => {
     expect(split("one\n\ntwo\n three ", "lines")).toEqual(["one", "two", "three"]);
     expect(split("milk, eggs, [[bread, sourdough]]", "comma")).toEqual(["milk", "eggs", "[[bread, sourdough]]"]);
+    // Depot PR #1585: the first "]]" ended the link, so a nested page name was cut at its comma.
+    expect(split("a, [[Plan [[Q1]] draft, v2]], #[[x [[y, z]], w]], b", "comma")).toEqual(["a", "[[Plan [[Q1]] draft, v2]]", "#[[x [[y, z]], w]]", "b"]);
+    expect(split("a [[never closed, b", "comma")).toEqual(["a [[never closed", "b"]);
     expect(split("苹果，香蕉，橙子", "comma")).toEqual(["苹果", "香蕉", "橙子"]);
     expect(split("a | b | c", "custom", "|")).toEqual(["a", "b", "c"]);
   });

@@ -73,3 +73,16 @@ export function stopInstance(key: string): Error[] {
   delete holder[key];
   return lifecycle?.dispose() ?? [];
 }
+
+/**
+ * Marks this copy of the extension as the owner of something registered under a fixed name, such as
+ * a main-window view. Kept on `window`: the cached and the fresh copy can be separate modules, each
+ * with its own variables. `held()` is false once a newer copy has claimed the same key.
+ */
+export function claim(key: string): { held: () => boolean; release: () => void } {
+  const holder = window as unknown as Record<string, unknown>;
+  const token = {};
+  holder[key] = token;
+  const held = () => holder[key] === token;
+  return { held, release: () => void (held() && delete holder[key]) };
+}

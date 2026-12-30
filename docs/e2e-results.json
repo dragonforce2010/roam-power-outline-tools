@@ -1,5 +1,5 @@
 {
-  "date": "2026-12-26T05:34:28.803Z",
+  "date": "2026-12-30T18:19:44.255Z",
   "results": [
     {
       "name": "installs as developer extension",
@@ -115,6 +115,31 @@
       "name": "undoing a merge puts text, order and children back",
       "ok": true,
       "detail": ""
+    },
+    {
+      "name": "an operation whose write fails partway puts everything back (PR #1585)",
+      "ok": true,
+      "detail": "[{\"name\":\"split\",\"failing\":2,\"error\":\"simulated failure\",\"failed\":true,\"restored\":true},{\"name\":\"split\",\"failing\":3,\"error\":\"simulated failure\",\"failed\":true,\"restored\":true},{\"name\":\"merge\",\"failing\":3,\"error\":\"simulated failure\",\"failed\":true,\"restored\":true},{\"name\":\"dedupe\",\"failing\":2,\"error\":\"simulated failure\",\"failed\":true,\"restored\":true},{\"name\":\"flatten\",\"failing\":3,\"error\":\"simulated failure\",\"failed\":true,\"restored\":true}]"
+    },
+    {
+      "name": "merge counts references from selected blocks and from a block's own child (PR #1585)",
+      "ok": true,
+      "detail": "{\"error\":\"referenced:2\",\"calls\":0}"
+    },
+    {
+      "name": "…and keeps those blocks as children, so no reference breaks",
+      "ok": true,
+      "detail": "{\"merged\":[\"see ((O2V-VrJ38)) Delta\"],\"kept\":[\"Beta\",\"Gamma\"]}"
+    },
+    {
+      "name": "dedupe keeps addresses that differ only by case, and still ignores the case of words (PR #1585)",
+      "ok": true,
+      "detail": "{\"result\":{\"removed\":1,\"keptReferenced\":0},\"videos\":[\"https://youtu.be/AbC123xyz\",\"https://youtu.be/aBc123xyz\",\"Watch later\"]}"
+    },
+    {
+      "name": "split by comma keeps a nested page name whole (PR #1585)",
+      "ok": true,
+      "detail": "[\"[[Outline Demo [[Q1]] draft, v2]]\",\"eggs\"]"
     },
     {
       "name": "disable leaves no styles, nodes, classes or API",

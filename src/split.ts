@@ -3,8 +3,21 @@
  * blocks, {{components}}, [[links]], ((refs)), `code`, **bold**, $$math$$ or [text](url).
  */
 const FENCE = /```[\s\S]*?(?:```|$)/y;
-const INLINE = /\[\[[^\]]*\]\]|\(\([^)]*\)\)|`[^`]*`|\*\*[^*]*\*\*|\$\$[^$]*\$\$|\[[^\]]*\]\([^)]*\)|#\[\[[^\]]*\]\]/y;
+const INLINE = /\(\([^)]*\)\)|`[^`]*`|\*\*[^*]*\*\*|\$\$[^$]*\$\$|\[[^\]]*\]\([^)]*\)/y;
 const ABBREVIATIONS = /\b(?:e\.g|i\.e|etc|vs|Dr|Mr|Mrs|Ms|Prof|Fig|No|St|approx|cf|al)\.$/i;
+
+/** End of the `[[…]]` starting at `open`, counting nested links; -1 when it is never closed. */
+function linkEnd(text: string, open: number): number {
+  let depth = 0;
+  for (let i = open; i < text.length - 1; i++) {
+    const pair = text.slice(i, i + 2);
+    if (pair !== "[[" && pair !== "]]") continue;
+    depth += pair === "[[" ? 1 : -1;
+    i++;
+    if (depth === 0) return i + 1;
+  }
+  return -1;
+}
 
 /** End of the `{{…}}` starting at `open`, counting nested braces; -1 when it is never closed. */
 function componentEnd(text: string, open: number): number {
@@ -26,7 +39,7 @@ function protectedRanges(text: string, blocksOnly = false): [number, number][] {
   for (let i = 0; i < text.length; ) {
     let end = endAt(FENCE, i);
     if (end < 0 && text.startsWith("{{", i)) end = componentEnd(text, i);
-    if (end < 0 && !blocksOnly) end = endAt(INLINE, i);
+    if (end < 0 && !blocksOnly) end = text.startsWith("[[", i) ? linkEnd(text, i) : endAt(INLINE, i);
     if (end > i) ranges.push([i, end]);
     i = end > i ? end : i + 1;
   }

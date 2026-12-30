@@ -172,6 +172,14 @@ export class FakeGraph implements Graph {
     return [...this.nodes.values()].filter((n) => n.title !== undefined).map((n) => ({ uid: n.uid, title: n.title!, createTime: n.createTime, editTime: n.editTime }));
   }
 
+  async allPagesAsync(): Promise<PageInfo[]> {
+    return this.allPages();
+  }
+
+  pageTitles(): string[] {
+    return this.allPages().map((page) => page.title);
+  }
+
   allBlocks(): BlockInfo[] {
     return [...this.nodes.values()].filter((n) => n.title === undefined).map((n) => this.block(n.uid)!);
   }

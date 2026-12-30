@@ -14,6 +14,7 @@ export async function run({ page, c, H, mediaDir }) {
   try {
     await operations({ page, c, H, mediaDir });
     await safeUndo({ page, c, H, mediaDir });
+    await thirdReview({ page, c, H });
   } finally {
     await H.uninstall(page, E2E_SLUG);
     await H.install(page, SLUG, API);
@@ -198,4 +199,82 @@ async function safeUndo({ page, c, H, mediaDir }) {
   const before = await dump();
   await op("merge", [a, b], " ", false);
   c.check("undoing a merge puts text, order and children back", (await undo()) === "merge" && withoutTimes(await dump()) === withoutTimes(before));
+}
+
+// Depot PR #1585, third review: surviving references, failed writes, exact duplicates, nested links.
+async function thirdReview({ page, c, H }) {
+  const demo = await H.demoPage(page, {
+    title: "Outline Tools Safety Demo",
+    plugin: "Outline Tools",
+    demo: "references, failed writes, duplicates",
+    blocks: [
+      "Merge",
+      ["Intro", "Beta", "Gamma", ["about Gamma"], "Delta"],
+      "Videos",
+      ["https://youtu.be/AbC123xyz", "https://youtu.be/aBc123xyz", "Watch later", "watch  Later", ["kid"]],
+      "Draft one. Draft two. Draft three.",
+      "milk, [[Outline Demo [[Q1]] draft, v2]], eggs",
+      "Tree",
+      ["a", ["a1", ["a2"]], "b"],
+    ],
+  });
+  const u = demo.uids;
+  await page.evaluate(([intro, beta, about, gamma]) => Promise.all([
+    window.roamAlphaAPI.data.block.update({ block: { uid: intro, string: `see ((${beta}))` } }),
+    window.roamAlphaAPI.data.block.update({ block: { uid: about, string: `about ((${gamma}))` } }),
+  ]), [u["Intro"], u["Beta"], u["about Gamma"], u["Gamma"]]);
+  await page.waitForTimeout(1200);
+  const tree = () => page.evaluate((uid) => {
+    const walk = (b) => [b[":block/uid"], b[":block/string"], (b[":block/children"] ?? []).sort((x, y) => x[":block/order"] - y[":block/order"]).map(walk)];
+    return JSON.stringify(walk(window.roamAlphaAPI.pull("[:block/uid :block/string :block/order {:block/children ...}]", [":block/uid", uid])));
+  }, demo.uid);
+  const strings = (uid) => page.evaluate((uid) => (window.roamAlphaAPI.pull("[{:block/children [:block/string :block/order]}]", [":block/uid", uid])?.[":block/children"] ?? []).sort((a, b) => a[":block/order"] - b[":block/order"]).map((b) => b[":block/string"]), uid);
+  /** Runs an operation; with `failing`, the nth write of the page's block API is rejected. */
+  const op = (name, args, failing = 0) => page.evaluate(async ([api, name, args, failing]) => {
+    const block = window.roamAlphaAPI.data.block;
+    const names = ["create", "update", "move", "delete"];
+    const originals = names.map((n) => block[n]);
+    let calls = 0;
+    try {
+      names.forEach((n, i) => (block[n] = (...a) => (++calls === failing ? Promise.reject(new Error("simulated failure")) : originals[i](...a))));
+      return { result: await window[api].ops[name](...args), calls };
+    } catch (e) {
+      return { error: e.message, calls };
+    } finally {
+      names.forEach((n, i) => (block[n] = originals[i]));
+    }
+  }, [API, name, args, failing]);
+
+  const before = await tree();
+  const outcomes = [];
+  for (const [name, args, failing] of [
+    ["split", [u["Draft one. Draft two. Draft three."], "sentences", "siblings"], 2],
+    ["split", [u["Draft one. Draft two. Draft three."], "sentences", "siblings"], 3],
+    ["merge", [[u["Intro"], u["Beta"], u["Gamma"], u["Delta"]], " ", true], 3],
+    ["dedupe", [u["Videos"]], 2],
+    ["flatten", [u["Tree"]], 3],
+  ]) {
+    const { error, calls } = await op(name, args, failing);
+    await page.waitForTimeout(700);
+    outcomes.push({ name, failing, error, failed: calls >= failing, restored: (await tree()) === before });
+  }
+  c.check("an operation whose write fails partway puts everything back (PR #1585)", outcomes.every((o) => o.failed && o.error === "simulated failure" && o.restored), outcomes);
+
+  const refused = await op("merge", [[u["Intro"], u["Beta"], u["Gamma"], u["Delta"]], " ", false]);
+  c.check("merge counts references from selected blocks and from a block's own child (PR #1585)", refused.error === "referenced:2", refused);
+  await op("merge", [[u["Intro"], u["Beta"], u["Gamma"], u["Delta"]], " ", true]);
+  await page.waitForTimeout(800);
+  const merged = await strings(u["Merge"]);
+  const kept = await strings(u["Intro"]);
+  c.check("…and keeps those blocks as children, so no reference breaks", JSON.stringify(merged) === JSON.stringify([`see ((${u["Beta"]})) Delta`]) && JSON.stringify(kept) === JSON.stringify(["Beta", "Gamma"]), { merged, kept });
+
+  const { result } = await op("dedupe", [u["Videos"]]);
+  await page.waitForTimeout(800);
+  const videos = await strings(u["Videos"]);
+  c.check("dedupe keeps addresses that differ only by case, and still ignores the case of words (PR #1585)", result.removed === 1 && JSON.stringify(videos) === JSON.stringify(["https://youtu.be/AbC123xyz", "https://youtu.be/aBc123xyz", "Watch later"]), { result, videos });
+
+  await op("split", [u["milk, [[Outline Demo [[Q1]] draft, v2]], eggs"], "comma", "children"]);
+  await page.waitForTimeout(800);
+  const pieces = await strings(u["milk, [[Outline Demo [[Q1]] draft, v2]], eggs"]);
+  c.check("split by comma keeps a nested page name whole (PR #1585)", JSON.stringify(pieces) === JSON.stringify(["[[Outline Demo [[Q1]] draft, v2]]", "eggs"]), pieces);
 }
