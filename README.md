@@ -1,12 +1,16 @@
 # Roam Power Outline Tools
 
-**The outline surgery Roam is missing: sort children (A→Z, by date, by TODO status…), split a paragraph into blocks, merge blocks, remove duplicates, flatten, and copy parent-only block refs — with safe undo.**
+**Messy list? Sort it A to Z, by date or by to-do status. Split a paragraph into blocks, merge blocks, remove duplicates. Changed your mind? Undo.**
 
-![Roam Power Outline Tools](docs/media/hero.png)
+![Roam Power Outline Tools](https://raw.githubusercontent.com/dragonforce2010/roam-power-outline-tools/main/docs/media/market.gif)
 
-[简体中文说明](README.zh-CN.md)
+- 🔤 **Sorts the way you would.** Book 2 comes before Book 10.
+- ✂️ **Splits a paragraph into blocks** without cutting through links or code.
+- 🧩 **References survive.** Blocks used elsewhere are never deleted by a merge.
 
-## Why
+[简体中文说明](https://github.com/dragonforce2010/roam-power-outline-tools/blob/main/README.zh-CN.md)
+
+## The details
 
 - **Sorting that understands Roam.** Natural numbers (Book 2 before Book 10), Chinese by pinyin, TODO/DONE and `**markup**` ignored, by date reference, status, created or edited time — in one atomic `reorderBlocks`.
 - **Splitting that respects markup.** By line, sentence (knows `e.g.`, `3.5`, `example.com`), comma or anything — never inside `[[links]]`, `((refs))`, `{{components}}`, code (inline or multi-line blocks) or math. The original block keeps its uid.
@@ -25,7 +29,7 @@
 2. Select blocks → multi-select menu → **Merge selected blocks** or **Copy block refs (parents only)**.
 3. Type `/Sort children` in a block.
 
-![demo](docs/media/demo.gif)
+![Roam Power Outline Tools](https://raw.githubusercontent.com/dragonforce2010/roam-power-outline-tools/main/docs/media/hero.png)
 
 ## Commands
 

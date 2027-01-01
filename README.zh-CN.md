@@ -1,12 +1,16 @@
 # Roam Power Outline Tools 大纲工具
 
-**Roam 缺少的大纲手术：排序子块（A→Z、按日期、按任务状态…）、把段落拆成块、合并块、去重、展平、只复制父块引用——都能安全撤销。**
+**列表乱了？按字母、日期或待办状态排好。把一段话拆成块、合并块、去掉重复。改主意了？撤销。**
 
-![Roam Power Outline Tools](docs/media/hero.png)
+![Roam Power Outline Tools](https://raw.githubusercontent.com/dragonforce2010/roam-power-outline-tools/main/docs/media/market.gif)
 
-[English](README.md)
+- 🔤 **排得像人排的。** Book 2 在 Book 10 前面。
+- ✂️ **把一段话拆成块，** 不会切断链接和代码。
+- 🧩 **引用不会断。** 别处用到的块，合并时不会被删。
 
-## 为什么用它
+[English](https://github.com/dragonforce2010/roam-power-outline-tools/blob/main/README.md)
+
+## 细节
 
 - **懂 Roam 的排序。** 自然数排序（Book 2 在 Book 10 前）、中文按拼音、忽略 TODO/DONE 和 `**标记**`，也可按日期引用、任务状态、创建或编辑时间——一次原子 `reorderBlocks` 完成。
 - **尊重标记的拆分。** 按行、按句（识别 `e.g.`、`3.5`、`example.com`）、按逗号或任意文本——绝不在 `[[链接]]`、`((引用))`、`{{组件}}`、代码（行内或多行代码块）或公式内部断开。原块保留 uid。
@@ -25,7 +29,7 @@
 2. 多选块 → 多选菜单 → **Merge selected blocks** 或 **Copy block refs (parents only)**。
 3. 在块里输入 `/Sort children`。
 
-![demo](docs/media/demo.gif)
+![Roam Power Outline Tools](https://raw.githubusercontent.com/dragonforce2010/roam-power-outline-tools/main/docs/media/hero.png)
 
 ## 命令
 
